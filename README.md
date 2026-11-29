@@ -86,6 +86,24 @@ El backend expone una API RESTful que cubre los siguientes módulos:
 
 ---
 
+## 🗄️ Cambios de esquema MySQL
+
+El esquema se versiona con EF Core en `Kash/Kash.Infrastructure/Persistence/Migrations`. La API aplica las migraciones pendientes al arrancar; se puede desactivar con `Database:ApplyMigrationsOnStartup=false`.
+
+Para crear una migración después de cambiar una entidad o su configuración:
+
+```powershell
+dotnet tool restore
+dotnet ef migrations add NombreDelCambio --project Kash\Kash.Infrastructure\Kash.Infrastructure.csproj --startup-project Kash\Kash.Infrastructure\Kash.Infrastructure.csproj --context KashDbContext --output-dir Persistence\Migrations
+dotnet ef database update --project Kash\Kash.Infrastructure\Kash.Infrastructure.csproj --startup-project Kash\Kash.Infrastructure\Kash.Infrastructure.csproj --context KashDbContext
+```
+
+La herramienta carga `ConnectionStrings:DefaultConnection` desde `Kash.Api` (appsettings, User Secrets o variables de entorno). Revisa cada migración generada antes de desplegarla. En producción con varias instancias, desactiva la migración al arrancar y ejecuta `dotnet ef database update` una sola vez como paso del despliegue.
+
+`ExistingSchemaBaseline` es intencionadamente no destructiva: registra como baseline el esquema histórico ya existente. Presupone que las tablas principales de Kash ya están creadas; no es un bootstrap completo para una base de datos vacía. La migración siguiente crea las tablas de funcionalidades recientes si faltan.
+
+Los `schema.sql` de los cambios OpenSpec anteriores se conservan como referencia; no los ejecutes para actualizar bases. A partir de ahora, las migraciones son la fuente de verdad.
+
 ## 🛠️ Instalación y Ejecución
 
 ### 1. Clona el repositorio:

@@ -1,5 +1,6 @@
 using System.Reflection;
 using Kash.Domain;
+using Kash.Infrastructure.Persistence.Command.Entities;
 using SergioIzq.Infrastructure.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,6 +17,9 @@ public class KashDbContext : KernelDbContext
         : base(options)
     {
     }
+
+    public DbSet<MovimientoExtraRecord> MovimientosExtra => Set<MovimientoExtraRecord>();
+    public DbSet<ObjetivoAhorroRecord> ObjetivosAhorro => Set<ObjetivoAhorroRecord>();
 
     protected override Assembly DomainAssembly => typeof(Gasto).Assembly;
 }

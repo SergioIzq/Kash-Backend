@@ -11,11 +11,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Remove="Persistence\Migrations\**" />
     <Compile Remove="Servicies\**" />
-    <EmbeddedResource Remove="Persistence\Migrations\**" />
     <EmbeddedResource Remove="Servicies\**" />
-    <None Remove="Persistence.Migrations\**" />
     <None Remove="Servicies\**" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
@@ -24,6 +21,10 @@
     <!-- Dapper, Hangfire.Core, MailKit/MimeKit, Scrutor y System.IdentityModel.Tokens.Jwt
          llegan ahora transitivamente desde los paquetes SergioIzq.*.Kernel -->
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.17" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.17">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
     <PackageReference Include="MySqlConnector" Version="2.6.2" />
     <PackageReference Include="Pomelo.EntityFrameworkCore.MySql" Version="9.0.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
@@ -31,6 +32,7 @@
     <PackageReference Include="ClosedXML" Version="0.105.1" />
     <PackageReference Include="SergioIzq.Infrastructure.Kernel" Version="0.2.9" />
     <PackageReference Include="SergioIzq.AspNetCore.Kernel" Version="0.2.9" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
   </ItemGroup>
 
   <ItemGroup>

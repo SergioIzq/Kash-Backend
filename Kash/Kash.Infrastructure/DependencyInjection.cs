@@ -93,6 +93,9 @@ namespace Kash.Infrastructure
             services.AddScoped<ApplicationInterface.IIngresoExportRepository, IngresoExportRepository>();
             services.AddScoped<ApplicationInterface.IGastoPeriodoRepository, GastoPeriodoRepository>();
             services.AddScoped<ApplicationInterface.IIngresoPeriodoRepository, IngresoPeriodoRepository>();
+            services.AddScoped<ApplicationInterface.IPresupuestoCategoriaRepository, PresupuestoCategoriaRepository>();
+            services.AddScoped<ApplicationInterface.IMovimientoExtraRepository, MovimientoExtraRepository>();
+            services.AddScoped<ApplicationInterface.IObjetivoAhorroRepository, ObjetivoAhorroRepository>();
             services.AddScoped<ApplicationInterface.IPresupuestoPdfGenerator, Reporting.PresupuestoPdfGenerator>();
             services.AddScoped<ApplicationInterface.IPresupuestoExcelGenerator, Reporting.PresupuestoExcelGenerator>();
             services.AddScoped<ApplicationInterface.IGastoExcelGenerator, Reporting.GastoExcelGenerator>();

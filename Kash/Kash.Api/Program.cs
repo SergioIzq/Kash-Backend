@@ -2,8 +2,10 @@ using Kash.Api.Authentication;
 using Kash.Application;
 using Kash.Infrastructure;
 using Kash.Infrastructure.Configuration;
+using Kash.Infrastructure.Persistence.Command;
 using Kash.Infrastructure.TypesHandlers;
 using Kash.Shared.Application;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using SergioIzq.AspNetCore.Kernel.DependencyInjection;
@@ -104,6 +106,14 @@ try
     // --------------------------------------------------------------------------------
     var app = builder.Build();
 
+    if (builder.Configuration.GetValue("Database:ApplyMigrationsOnStartup", true))
+    {
+        Log.Information("Aplicando migraciones pendientes de la base de datos...");
+        await using var scope = app.Services.CreateAsyncScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        await dbContext.Database.MigrateAsync();
+    }
+
     app.UseSerilogRequestLogging();
 
     // Middleware de manejo de excepciones y resultados (PRIMERO)
@@ -138,6 +148,7 @@ try
 catch (Exception ex)
 {
     Log.Fatal(ex, "❌ Error fatal al iniciar");
+    throw;
 }
 finally
 {
