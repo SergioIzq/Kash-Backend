@@ -163,8 +163,8 @@ public sealed class MovimientoBulkCreator : IMovimientoBulkCreator
         }
 
         // --- Fase 3: construir y añadir los movimientos ---
-        var gastos = 0;
-        var ingresos = 0;
+        var gastoIds = new List<Guid>();
+        var ingresoIds = new List<Guid>();
         foreach (var p in preparados)
         {
             if (p.EsGasto)
@@ -183,7 +183,7 @@ public sealed class MovimientoBulkCreator : IMovimientoBulkCreator
                 // por fila para no volver a descontarlo (único suscriptor de estos eventos).
                 gasto.ClearDomainEvents();
                 _gastoRepository.Add(gasto);
-                gastos++;
+                gastoIds.Add(gasto.Id.Value);
             }
             else
             {
@@ -199,17 +199,17 @@ public sealed class MovimientoBulkCreator : IMovimientoBulkCreator
 
                 ingreso.ClearDomainEvents();
                 _ingresoRepository.Add(ingreso);
-                ingresos++;
+                ingresoIds.Add(ingreso.Id.Value);
             }
         }
 
         // Movimientos + saldo en una única transacción.
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (gastos + ingresos > 0)
+        if (gastoIds.Count + ingresoIds.Count > 0)
             await InvalidarCacheAsync(usuarioId);
 
-        return new BulkCreateResult(gastos, ingresos, fallidos, errores);
+        return new BulkCreateResult(gastoIds.Count, ingresoIds.Count, fallidos, errores, gastoIds, ingresoIds);
     }
 
     private static string Normalizar(string nombre) => nombre.Trim().ToLowerInvariant();
