@@ -106,6 +106,7 @@ public sealed class ImportarMovimientosCommandHandler
         errores.AddRange(resultado.Errores);
 
         return Result.Success(new ImportarMovimientosResult(
-            resultado.Gastos, resultado.Ingresos, duplicados, resultado.Fallidos, errores));
+            resultado.Gastos, resultado.Ingresos, duplicados, resultado.Fallidos, errores,
+            resultado.GastoIds, resultado.IngresoIds));
     }
 }

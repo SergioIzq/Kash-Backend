@@ -6,9 +6,12 @@ public sealed record MovimientoParseResult(
     List<MovimientoImportError> Errores);
 
 /// <summary>Resultado final de la importación tras crear los movimientos.</summary>
+/// <remarks>GastoIds/IngresoIds permiten al cliente deshacer la importación borrando lo creado.</remarks>
 public sealed record ImportarMovimientosResult(
     int GastosCreados,
     int IngresosCreados,
     int Duplicados,
     int Fallidos,
-    List<MovimientoImportError> Errores);
+    List<MovimientoImportError> Errores,
+    List<Guid>? GastoIds = null,
+    List<Guid>? IngresoIds = null);

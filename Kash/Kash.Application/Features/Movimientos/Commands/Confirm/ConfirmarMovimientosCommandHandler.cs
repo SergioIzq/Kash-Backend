@@ -49,6 +49,7 @@ public sealed class ConfirmarMovimientosCommandHandler
         var resultado = await _bulkCreator.CrearAsync(usuarioId.Value, movimientos, cancellationToken);
 
         return Result.Success(new ImportarMovimientosResult(
-            resultado.Gastos, resultado.Ingresos, 0, resultado.Fallidos, resultado.Errores));
+            resultado.Gastos, resultado.Ingresos, 0, resultado.Fallidos, resultado.Errores,
+            resultado.GastoIds, resultado.IngresoIds));
     }
 }

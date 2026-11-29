@@ -16,7 +16,13 @@ public sealed record MovimientoACrear(
     string? ProveedorNombre);
 
 /// <summary>Resultado de una creación en bloque: cuántos se crearon, cuántos fallaron y por qué.</summary>
-public sealed record BulkCreateResult(int Gastos, int Ingresos, int Fallidos, List<MovimientoImportError> Errores);
+public sealed record BulkCreateResult(
+    int Gastos,
+    int Ingresos,
+    int Fallidos,
+    List<MovimientoImportError> Errores,
+    List<Guid>? GastoIds = null,
+    List<Guid>? IngresoIds = null);
 
 /// <summary>
 /// Crea muchos gastos/ingresos de una sola vez de forma eficiente: resuelve las dependencias
