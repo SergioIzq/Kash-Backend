@@ -28,6 +28,8 @@ public sealed class BancaService : IBancaService
 {
     private static readonly TimeSpan VidaState = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan EntreSincronizacionesManuales = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan MaxDuracionSincronizacion = TimeSpan.FromMinutes(4);
+    private static readonly TimeSpan MaxAntiguedadEstadoEnCurso = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan AvisoCaducidad = TimeSpan.FromDays(7);
     private const int DiasPrimeraLectura = 90;
     private const int DiasMargen = 3;
@@ -297,33 +299,56 @@ public sealed class BancaService : IBancaService
     {
         var conexion = await _db.BancaConexiones.AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
-        return conexion is null
-            ? Result.Failure<SincronizacionEstado>(BancaErrors.NoEncontrado)
-            : Result.Success(MapearEstadoSincronizacion(conexion));
+        if (conexion is null) return Result.Failure<SincronizacionEstado>(BancaErrors.NoEncontrado);
+
+        var limite = DateTime.UtcNow - MaxAntiguedadEstadoEnCurso;
+        if (EstaEnCurso(conexion.EstadoSincronizacion)
+            && (conexion.SincronizacionIniciadaEn is null || conexion.SincronizacionIniciadaEn <= limite))
+        {
+            await _db.BancaConexiones
+                .Where(c => c.Id == conexionId && c.UsuarioId == usuarioId
+                    && (c.EstadoSincronizacion == BancaConexionRecord.EstadoSincronizacionPendiente
+                        || c.EstadoSincronizacion == BancaConexionRecord.EstadoSincronizacionEnCurso)
+                    && (c.SincronizacionIniciadaEn == null || c.SincronizacionIniciadaEn <= limite))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(c => c.EstadoSincronizacion, BancaConexionRecord.EstadoSincronizacionFallida)
+                    .SetProperty(c => c.SincronizacionFinalizadaEn, DateTime.UtcNow)
+                    .SetProperty(c => c.Error, "La sincronización superó el tiempo máximo o se interrumpió. Puedes volver a intentarlo."), ct);
+
+            conexion = await _db.BancaConexiones.AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
+            if (conexion is null) return Result.Failure<SincronizacionEstado>(BancaErrors.NoEncontrado);
+        }
+
+        return Result.Success(MapearEstadoSincronizacion(conexion));
     }
 
     public async Task EjecutarSincronizacionEnSegundoPlanoAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default)
     {
-        var ahora = DateTime.UtcNow;
+        var iniciadaEn = DateTime.UtcNow;
         var iniciada = await _db.BancaConexiones
             .Where(c => c.Id == conexionId && c.UsuarioId == usuarioId
                 && (c.EstadoSincronizacion == BancaConexionRecord.EstadoSincronizacionPendiente
                     || c.EstadoSincronizacion == BancaConexionRecord.EstadoSincronizacionEnCurso))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(c => c.EstadoSincronizacion, BancaConexionRecord.EstadoSincronizacionEnCurso)
-                .SetProperty(c => c.SincronizacionIniciadaEn, ahora), ct);
+                .SetProperty(c => c.SincronizacionIniciadaEn, iniciadaEn), ct);
         if (iniciada == 0) return;
+
+        using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limite.CancelAfter(MaxDuracionSincronizacion);
+        var workerCt = limite.Token;
 
         try
         {
             var conexion = await _db.BancaConexiones.Include(c => c.Cuentas)
-                .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
+                .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, workerCt);
             if (conexion is null) return;
 
-            var credenciales = await CredencialesAsync(usuarioId, ct);
+            var credenciales = await CredencialesAsync(usuarioId, workerCt);
             if (credenciales is null)
             {
-                await FinalizarSincronizacionFallidaAsync(usuarioId, conexionId, "No se encontró la configuración bancaria.", ct);
+                await FinalizarSincronizacionFallidaAsync(usuarioId, conexionId, "No se encontró la configuración bancaria.", CancellationToken.None);
                 return;
             }
 
@@ -331,20 +356,28 @@ public sealed class BancaService : IBancaService
             {
                 conexion.Caducada = true;
                 conexion.Error = BancaErrors.ConexionCaducada.Message;
-                await _db.SaveChangesAsync(ct);
-                await FinalizarSincronizacionFallidaAsync(usuarioId, conexionId, conexion.Error, ct);
+                await _db.SaveChangesAsync(workerCt);
+                await FinalizarSincronizacionFallidaAsync(usuarioId, conexionId, conexion.Error, CancellationToken.None);
                 return;
             }
 
-            var nuevos = await SincronizarConexionAsync(conexion, credenciales, ct);
+            var nuevos = await SincronizarConexionAsync(conexion, credenciales, workerCt);
             conexion.EstadoSincronizacion = conexion.Error is null
                 ? BancaConexionRecord.EstadoSincronizacionCompletada
                 : BancaConexionRecord.EstadoSincronizacionFallida;
             conexion.SincronizacionFinalizadaEn = DateTime.UtcNow;
             conexion.SincronizacionNuevos = nuevos;
-            await _db.SaveChangesAsync(ct);
+            await _db.SaveChangesAsync(workerCt);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex)
+        {
+            var motivo = ct.IsCancellationRequested
+                ? "La sincronización se interrumpió. Puedes volver a intentarlo."
+                : "La sincronización superó el tiempo máximo de 4 minutos. Puedes volver a intentarlo.";
+            _logger.LogWarning(ex, "Sincronización bancaria cancelada para {ConexionId}: {Motivo}", conexionId, motivo);
+            await FinalizarSincronizacionFallidaAsync(usuarioId, conexionId, motivo, CancellationToken.None);
+        }
+        catch (Exception ex)
         {
             _logger.LogError(ex, "Falló la sincronización bancaria en segundo plano para {ConexionId}", conexionId);
             await FinalizarSincronizacionFallidaAsync(usuarioId, conexionId,

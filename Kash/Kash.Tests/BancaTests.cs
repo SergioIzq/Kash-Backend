@@ -154,6 +154,27 @@ public sealed class BancaTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Estado_en_curso_antiguo_se_marca_fallido_al_consultarlo()
+    {
+        var (conexionId, _) = await ConectarYVincular();
+        await using (var scope = _sp.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+            await db.BancaConexiones.Where(c => c.Id == conexionId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(c => c.EstadoSincronizacion, BancaConexionRecord.EstadoSincronizacionEnCurso)
+                    .SetProperty(c => c.SincronizacionIniciadaEn, DateTime.UtcNow.AddMinutes(-6)));
+        }
+
+        var estado = await Banca(s => s.GetSincronizacionAsync(Usuario, conexionId));
+
+        Assert.True(estado.IsSuccess);
+        Assert.Equal("fallida", estado.Value.Estado);
+        Assert.Contains("superó el tiempo máximo o se interrumpió", estado.Value.Error);
+        Assert.NotNull(estado.Value.FinalizadaEn);
+    }
+
+    [Fact]
     public async Task Fallo_al_encolar_queda_visible_en_el_estado_de_sincronizacion()
     {
         var (conexionId, _) = await ConectarYVincular();
