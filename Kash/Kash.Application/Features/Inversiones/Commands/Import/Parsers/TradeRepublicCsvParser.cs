@@ -27,7 +27,10 @@ public sealed class TradeRepublicCsvParser : IInversionParser
         {
             Delimiter = ParserHelpers.DetectDelimiter(text), // Habitualmente ';' en los CSV europeos
             HasHeaderRecord = true,
-            MissingFieldFound = null // Evita que CsvHelper lance excepciones si falta una cabecera exacta
+            MissingFieldFound = null, // Evita que CsvHelper lance excepciones si falta una cabecera exacta
+            // La exportación actual de Trade Republic usa cabeceras en minúsculas ("type", "shares", "price"...):
+            // se comparan sin distinguir mayúsculas ni espacios.
+            PrepareHeaderForMatch = args => args.Header.Trim().TrimStart('﻿').ToLowerInvariant()
         };
 
         using var reader = new StringReader(text);
@@ -61,7 +64,12 @@ public sealed class TradeRepublicCsvParser : IInversionParser
                     continue;
 
                 // 2. Extraer campos con compatibilidad multi-idioma
-                var isin = csv.GetField("ISIN") ?? throw new FormatException("Falta la columna ISIN");
+                // En la exportación actual el ISIN viene en "symbol".
+                if ((!csv.TryGetField("ISIN", out string? isin) || string.IsNullOrWhiteSpace(isin)) &&
+                    !csv.TryGetField("Symbol", out isin))
+                    throw new FormatException("Falta la columna ISIN/Symbol");
+                if (string.IsNullOrWhiteSpace(isin))
+                    throw new FormatException("ISIN vacío");
 
                 if (!csv.TryGetField("Descripción", out string? nombre) && !csv.TryGetField("Nombre", out nombre) && !csv.TryGetField("Name", out nombre))
                     throw new FormatException("Falta la columna Descripción/Nombre");
@@ -78,23 +86,24 @@ public sealed class TradeRepublicCsvParser : IInversionParser
                 if (!csv.TryGetField("Fecha", out string? datum) && !csv.TryGetField("Date", out datum) && !csv.TryGetField("Datum", out datum))
                     throw new FormatException("Falta la columna Fecha");
 
-                // 3. Limpiar y parsear números (soportando formato europeo ej: 1.690,00)
-                var cantidadLimpia = stucke!.Replace(".", "").Replace(",", ".");
-                if (!decimal.TryParse(cantidadLimpia, NumberStyles.Any, CultureInfo.InvariantCulture, out var cantidad) || cantidad <= 0)
+                // 3. Parsear números: europeo (1.690,00 con ';') o con punto decimal (1.5855590000 en la exportación actual)
+                if (!ParserHelpers.TryParseDecimal(stucke, config.Delimiter, out var cantidad) || cantidad <= 0)
                     throw new FormatException("Cantidad inválida o cero");
 
-                var precioLimpio = kurs!.Replace(".", "").Replace(",", ".");
-                if (!decimal.TryParse(precioLimpio, NumberStyles.Any, CultureInfo.InvariantCulture, out var precio) || precio <= 0)
+                if (!ParserHelpers.TryParseDecimal(kurs, config.Delimiter, out var precio) || precio <= 0)
                     throw new FormatException("Precio de compra inválido");
 
                 // 4. Parsear fecha (soportando varios formatos habituales en CSVs)
                 string[] formatosFecha = { "dd.MM.yyyy", "dd/MM/yyyy", "yyyy-MM-dd", "dd-MM-yyyy" };
-                if (!DateOnly.TryParseExact(datum, formatosFecha, CultureInfo.InvariantCulture, DateTimeStyles.None, out var fecha))
+                if (!DateOnly.TryParseExact(datum?.Trim(), formatosFecha, CultureInfo.InvariantCulture, DateTimeStyles.None, out var fecha))
                     throw new FormatException("Fecha con formato incorrecto");
 
-                // 5. Resolver y añadir
+                // 5. Resolver y añadir. La descripción ("... iShares Physical Gold ETC ...") ayuda a inferir el tipo
+                // cuando el nombre corto no lo dice.
+                isin = isin.Trim();
                 var ticker = await _isinResolver.ResolveAsync(isin, cancellationToken);
-                var tipo = ParserHelpers.InferirTipo(isin, nombre!);
+                csv.TryGetField("Description", out string? descripcionLarga);
+                var tipo = ParserHelpers.InferirTipo(isin, $"{nombre} {descripcionLarga}");
 
                 rows.Add(new InversionImportDto(nombre!, ticker, tipo, cantidad, precio, wahrung!, fecha, null, "Trade Republic"));
             }
