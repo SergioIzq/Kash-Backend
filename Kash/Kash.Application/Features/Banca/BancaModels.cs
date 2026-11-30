@@ -16,7 +16,9 @@ public sealed record ConexionBancaria(
     string Estado,
     DateTime? UltimaSincronizacion,
     string? Error,
-    IReadOnlyList<CuentaBancaria> Cuentas);
+    IReadOnlyList<CuentaBancaria> Cuentas,
+    /// <summary>Cuándo hará Kash la siguiente lectura automática (UTC); null si no habrá (caducada o sin cuentas vinculadas).</summary>
+    DateTime? ProximaSincronizacion = null);
 
 public sealed record CuentaBancaria(
     Guid CuentaBancoId,
@@ -36,7 +38,9 @@ public sealed record SincronizacionEstado(
     int? Nuevos,
     string? Error,
     /// <summary>Si el banco agotó su límite diario: hasta cuándo no se puede sincronizar (UTC).</summary>
-    DateTime? BloqueadaHasta = null);
+    DateTime? BloqueadaHasta = null,
+    /// <summary>Cuándo hará Kash la siguiente lectura automática (UTC); null si no habrá (caducada o sin cuentas vinculadas).</summary>
+    DateTime? ProximaSincronizacion = null);
 
 /// <summary>Los campos de la previsualización del importador más el id del pendiente y el banco.</summary>
 public sealed record MovimientoBancoPendiente(

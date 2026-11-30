@@ -234,7 +234,7 @@ public sealed class BancaService : IBancaService
     public async Task<Result<SincronizacionEstado>> SincronizarAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default)
     {
         var ahora = DateTime.UtcNow;
-        var conexion = await _db.BancaConexiones.AsNoTracking()
+        var conexion = await _db.BancaConexiones.AsNoTracking().Include(c => c.Cuentas)
             .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
         if (conexion is null) return Result.Failure<SincronizacionEstado>(BancaErrors.NoEncontrado);
         if (conexion.Caducada || conexion.ValidaHasta <= ahora)
@@ -268,7 +268,7 @@ public sealed class BancaService : IBancaService
 
         if (encolada == 0)
         {
-            var actual = await _db.BancaConexiones.AsNoTracking()
+            var actual = await _db.BancaConexiones.AsNoTracking().Include(c => c.Cuentas)
                 .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
             if (actual is null) return Result.Failure<SincronizacionEstado>(BancaErrors.NoEncontrado);
             if (EstaEnCurso(actual.EstadoSincronizacion))
@@ -304,7 +304,7 @@ public sealed class BancaService : IBancaService
 
     public async Task<Result<SincronizacionEstado>> GetSincronizacionAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default)
     {
-        var conexion = await _db.BancaConexiones.AsNoTracking()
+        var conexion = await _db.BancaConexiones.AsNoTracking().Include(c => c.Cuentas)
             .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
         if (conexion is null) return Result.Failure<SincronizacionEstado>(BancaErrors.NoEncontrado);
 
@@ -322,7 +322,7 @@ public sealed class BancaService : IBancaService
                     .SetProperty(c => c.SincronizacionFinalizadaEn, DateTime.UtcNow)
                     .SetProperty(c => c.Error, "La sincronización superó el tiempo máximo o se interrumpió. Puedes volver a intentarlo."), ct);
 
-            conexion = await _db.BancaConexiones.AsNoTracking()
+            conexion = await _db.BancaConexiones.AsNoTracking().Include(c => c.Cuentas)
                 .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
             if (conexion is null) return Result.Failure<SincronizacionEstado>(BancaErrors.NoEncontrado);
         }
@@ -431,23 +431,77 @@ public sealed class BancaService : IBancaService
 
     // ---------------------------------------------------------------- Sincronización
 
+    /// <summary>
+    /// Job horario: sincroniza las conexiones a las que ya les toca (ver <see cref="CalcularProximaSincronizacion"/>).
+    /// Cada conexión lleva su propio ritmo de 6 horas, así que en total son como mucho 4 lecturas al día por
+    /// conexión, que es lo que permiten los bancos. Pasa por el mismo estado que la sincronización manual
+    /// (pendiente → en_curso → completada/fallida), de modo que nunca coincide con una manual.
+    /// </summary>
     public async Task SincronizarTodasAsync(CancellationToken ct = default)
     {
         var ahora = DateTime.UtcNow;
-        var conexiones = await _db.BancaConexiones.AsTracking().Include(c => c.Cuentas)
+        var limite = ahora - EntreSincronizacionesManuales;
+        var candidatas = await _db.BancaConexiones.AsNoTracking()
             .Where(c => !c.Caducada && c.ValidaHasta > ahora
-                && (c.SincronizacionBloqueadaHasta == null || c.SincronizacionBloqueadaHasta <= ahora))
+                && c.EstadoSincronizacion != BancaConexionRecord.EstadoSincronizacionPendiente
+                && c.EstadoSincronizacion != BancaConexionRecord.EstadoSincronizacionEnCurso
+                && (c.SincronizacionBloqueadaHasta == null || c.SincronizacionBloqueadaHasta <= ahora)
+                && (c.UltimaSincronizacion == null || c.UltimaSincronizacion <= limite)
+                // Tras un fallo se espera también 6 horas para no gastar accesos reintentando cada hora.
+                && (c.EstadoSincronizacion != BancaConexionRecord.EstadoSincronizacionFallida
+                    || c.SincronizacionIniciadaEn == null || c.SincronizacionIniciadaEn <= limite)
+                && c.Cuentas.Any(x => x.CuentaKashId != null))
+            .Select(c => new { c.Id, c.UsuarioId })
             .ToListAsync(ct);
 
-        foreach (var porUsuario in conexiones.GroupBy(c => c.UsuarioId))
+        var sincronizadas = 0;
+        foreach (var c in candidatas)
         {
-            var credenciales = await CredencialesAsync(porUsuario.Key, ct);
-            if (credenciales is null) continue;
-            foreach (var conexion in porUsuario)
-                await SincronizarConexionAsync(conexion, credenciales, ct);
+            // Reserva atómica: si entretanto el usuario lanzó una manual, esta se salta.
+            var reservada = await _db.BancaConexiones
+                .Where(x => x.Id == c.Id
+                    && x.EstadoSincronizacion != BancaConexionRecord.EstadoSincronizacionPendiente
+                    && x.EstadoSincronizacion != BancaConexionRecord.EstadoSincronizacionEnCurso
+                    && (x.UltimaSincronizacion == null || x.UltimaSincronizacion <= limite))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.EstadoSincronizacion, BancaConexionRecord.EstadoSincronizacionPendiente)
+                    .SetProperty(x => x.SincronizacionIniciadaEn, ahora)
+                    .SetProperty(x => x.SincronizacionFinalizadaEn, (DateTime?)null)
+                    .SetProperty(x => x.SincronizacionNuevos, (int?)null)
+                    .SetProperty(x => x.Error, (string?)null), ct);
+            if (reservada == 0) continue;
+
+            await EjecutarSincronizacionEnSegundoPlanoAsync(c.UsuarioId, c.Id, ct);
+            _db.ChangeTracker.Clear();
+            sincronizadas++;
         }
 
-        _logger.LogInformation("Sincronización bancaria programada: {Conexiones} conexiones", conexiones.Count);
+        _logger.LogInformation("Sincronización bancaria programada: {Sincronizadas} de {Candidatas} conexiones",
+            sincronizadas, candidatas.Count);
+    }
+
+    /// <summary>
+    /// Cuándo hará el job horario la siguiente lectura: 6 horas después de la última correcta (o del último fallo),
+    /// o cuando acabe el bloqueo por límite del banco, redondeado a la siguiente hora en punto, que es cuando corre
+    /// el job. Null si no habrá sincronización automática (caducada o sin cuentas vinculadas).
+    /// </summary>
+    internal static DateTime? CalcularProximaSincronizacion(BancaConexionRecord c, DateTime ahora)
+    {
+        if (c.Caducada || c.ValidaHasta <= ahora || !c.Cuentas.Any(x => x.CuentaKashId is not null))
+            return null;
+
+        var cuando = ahora;
+        if (c.UltimaSincronizacion is { } ultima && ultima + EntreSincronizacionesManuales > cuando)
+            cuando = ultima + EntreSincronizacionesManuales;
+        if (c.EstadoSincronizacion == BancaConexionRecord.EstadoSincronizacionFallida
+            && c.SincronizacionIniciadaEn is { } fallo && fallo + EntreSincronizacionesManuales > cuando)
+            cuando = fallo + EntreSincronizacionesManuales;
+        if (c.SincronizacionBloqueadaHasta is { } bloqueo && bloqueo > cuando)
+            cuando = bloqueo;
+
+        var enPunto = new DateTime(cuando.Year, cuando.Month, cuando.Day, cuando.Hour, 0, 0, DateTimeKind.Utc);
+        var proxima = enPunto < cuando ? enPunto.AddHours(1) : enPunto;
+        return proxima > c.ValidaHasta ? null : proxima;
     }
 
     /// <summary>
@@ -549,7 +603,8 @@ public sealed class BancaService : IBancaService
             conexion.SincronizacionNuevos, conexion.Error,
             conexion.SincronizacionBloqueadaHasta > DateTime.UtcNow
                 ? DateTime.SpecifyKind(conexion.SincronizacionBloqueadaHasta.Value, DateTimeKind.Utc)
-                : null);
+                : null,
+            CalcularProximaSincronizacion(conexion, DateTime.UtcNow));
 
     private async Task FinalizarSincronizacionFallidaAsync(Guid usuarioId, Guid conexionId, string error, CancellationToken ct)
     {
@@ -734,7 +789,8 @@ public sealed class BancaService : IBancaService
                         x.Id, x.Nombre, x.IbanEnmascarado, x.Moneda, x.SaldoBanco,
                         x.FechaSaldo is { } f ? DateTime.SpecifyKind(f, DateTimeKind.Utc) : null,
                         kash.Nombre is null ? null : x.CuentaKashId, kash.Nombre, kash.Nombre is null ? null : kash.Saldo);
-                }).ToList()))
+                }).ToList(),
+                CalcularProximaSincronizacion(c, ahora)))
             .ToList();
     }
 
