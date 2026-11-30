@@ -58,7 +58,10 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
 
         // Construir filtros
         var filtroCuenta = cuentaId.HasValue ? "AND cta.id = @CuentaId" : "";
-        var filtroCategoria = categoriaId.HasValue ? "AND cat.id = @CategoriaId" : "";
+        // Sin filtro de categoría, las categorías "Inversión"/"Inversiones" no cuentan como gasto ni ingreso:
+        // comprar o vender acciones mueve dinero entre cuenta y cartera, no es consumo.
+        // ponytail: se detecta por nombre; un flag en la categoría si hace falta otro nombre.
+        var filtroCategoria = categoriaId.HasValue ? "AND cat.id = @CategoriaId" : "AND LOWER(cat.nombre) NOT LIKE 'inversi%'";
 
         // OPTIMIZACIÓN 1: Query combinada para Balance, Ingresos y Gastos del mes actual
         var sqlMetricasPrincipales = $@"
@@ -317,7 +320,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             AND g.fecha >= @FechaInicio 
             AND g.fecha <= @FechaFin
             {filtroCuenta}
-            {(categoriaId.HasValue ? "AND cat.id = @CategoriaId" : "")}
+            {filtroCategoria}
             GROUP BY cat.id, cat.nombre
             ORDER BY TotalGastado DESC
             LIMIT 5";

@@ -170,7 +170,7 @@ public sealed class CreateIngresoProgramadoCommandHandler
         var hangfireJobId = (string)dependencies["HangfireJobId"];
 
         // Creación de la entidad programada
-        return IngresoProgramado.Create(
+        var ingresoProgramado = IngresoProgramado.Create(
             importe,
             command.FechaEjecucion!.Value,
             conceptoId,
@@ -183,6 +183,12 @@ public sealed class CreateIngresoProgramadoCommandHandler
             usuarioId,
             descripcion
         );
+
+        var interes = ingresoProgramado.EstablecerInteresAnual(command.InteresAnual);
+        if (interes.IsFailure)
+            throw new InvalidOperationException(interes.Error.Message);
+
+        return ingresoProgramado;
     }
 
     /// <summary>

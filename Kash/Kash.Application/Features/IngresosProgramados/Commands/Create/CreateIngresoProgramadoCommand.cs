@@ -11,6 +11,8 @@ namespace Kash.Application.Features.IngresosProgramados.Commands;
 public sealed record CreateIngresoProgramadoCommand : AbsCreateCommand<IngresoProgramado, IngresoProgramadoId>
 {
     public required decimal Importe { get; init; }
+    /// <summary>% anual para cuentas remuneradas; null = importe fijo.</summary>
+    public decimal? InteresAnual { get; init; }
     public required string Frecuencia { get; init; }
     public required DateTime? FechaEjecucion { get; init; }
     public string? Descripcion { get; init; }

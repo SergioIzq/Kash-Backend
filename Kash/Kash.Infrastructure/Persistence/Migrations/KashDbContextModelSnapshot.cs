@@ -510,6 +510,10 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("decimal(18,2)")
                         .HasColumnName("importe");
 
+                    b.Property<decimal?>("InteresAnual")
+                        .HasColumnType("decimal(5,2)")
+                        .HasColumnName("interes_anual");
+
                     b.Property<Guid?>("PersonaId")
                         .HasColumnType("binary(16)")
                         .HasColumnName("id_persona");
@@ -983,6 +987,283 @@ namespace Kash.Infrastructure.Persistence.Migrations
                     b.ToTable("usuarios", (string)null);
                 });
 
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaAutorizacionRecord", b =>
+                {
+                    b.Property<string>("State")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("state");
+
+                    b.Property<string>("Banco")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("banco");
+
+                    b.Property<DateTime>("ExpiraEn")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("expira_en");
+
+                    b.Property<string>("Pais")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("varchar(2)")
+                        .HasColumnName("pais");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.HasKey("State");
+
+                    b.ToTable("banca_autorizaciones", (string)null);
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaConexionRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Banco")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("banco");
+
+                    b.Property<bool>("Caducada")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("caducada");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("error");
+
+                    b.Property<string>("Pais")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("varchar(2)")
+                        .HasColumnName("pais");
+
+                    b.Property<string>("SessionId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("session_id");
+
+                    b.Property<DateTime?>("UltimaSincronizacion")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("ultima_sincronizacion");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.Property<DateTime>("ValidaHasta")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("valida_hasta");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Id")
+                        .IsUnique();
+
+                    b.HasIndex("UsuarioId")
+                        .HasDatabaseName("idx_banca_conexiones_usuario");
+
+                    b.ToTable("banca_conexiones", (string)null);
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaConfiguracionRecord", b =>
+                {
+                    b.Property<Guid>("UsuarioId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.Property<string>("ApplicationId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("application_id");
+
+                    b.Property<string>("ClavePrivadaCifrada")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("clave_privada_cifrada");
+
+                    b.Property<DateTime>("FechaActualizacion")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha_actualizacion");
+
+                    b.Property<string>("NombreAplicacion")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("nombre_aplicacion");
+
+                    b.HasKey("UsuarioId");
+
+                    b.ToTable("banca_configuracion", (string)null);
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaCuentaRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AccountUid")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("account_uid");
+
+                    b.Property<Guid>("ConexionId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_conexion");
+
+                    b.Property<Guid?>("CuentaKashId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_cuenta_kash");
+
+                    b.Property<DateTime?>("FechaSaldo")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha_saldo");
+
+                    b.Property<string>("IbanEnmascarado")
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)")
+                        .HasColumnName("iban_enmascarado");
+
+                    b.Property<string>("Moneda")
+                        .HasMaxLength(3)
+                        .HasColumnType("varchar(3)")
+                        .HasColumnName("moneda");
+
+                    b.Property<string>("Nombre")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("nombre");
+
+                    b.Property<decimal?>("SaldoBanco")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("saldo_banco");
+
+                    b.Property<DateTime?>("UltimaLectura")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("ultima_lectura");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConexionId");
+
+                    b.HasIndex("Id")
+                        .IsUnique();
+
+                    b.HasIndex("UsuarioId")
+                        .HasDatabaseName("idx_banca_cuentas_usuario");
+
+                    b.ToTable("banca_cuentas", (string)null);
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaMovimientoRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ClaveExterna")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("clave_externa");
+
+                    b.Property<Guid>("CuentaBancoId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_cuenta_banco");
+
+                    b.Property<string>("Descripcion")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("descripcion");
+
+                    b.Property<bool>("EsGasto")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("es_gasto");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)")
+                        .HasColumnName("estado");
+
+                    b.Property<DateTime>("Fecha")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha");
+
+                    b.Property<DateTime>("FechaLectura")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha_lectura");
+
+                    b.Property<decimal>("Importe")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("importe");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Id")
+                        .IsUnique();
+
+                    b.HasIndex("CuentaBancoId", "ClaveExterna")
+                        .IsUnique()
+                        .HasDatabaseName("ux_banca_movimientos_cuenta_clave");
+
+                    b.HasIndex("UsuarioId", "Estado")
+                        .HasDatabaseName("idx_banca_movimientos_usuario_estado");
+
+                    b.ToTable("banca_movimientos", (string)null);
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.DataProtectionKeyRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("FriendlyName")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("friendly_name");
+
+                    b.Property<string>("Xml")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("xml");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Id")
+                        .IsUnique();
+
+                    b.ToTable("data_protection_keys", (string)null);
+                });
+
             modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.MovimientoExtraRecord", b =>
                 {
                     b.Property<Guid>("MovimientoId")
@@ -1252,6 +1533,29 @@ namespace Kash.Infrastructure.Persistence.Migrations
                     b.Navigation("CuentaOrigen");
 
                     b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaCuentaRecord", b =>
+                {
+                    b.HasOne("Kash.Infrastructure.Persistence.Command.Entities.BancaConexionRecord", null)
+                        .WithMany("Cuentas")
+                        .HasForeignKey("ConexionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaMovimientoRecord", b =>
+                {
+                    b.HasOne("Kash.Infrastructure.Persistence.Command.Entities.BancaCuentaRecord", null)
+                        .WithMany()
+                        .HasForeignKey("CuentaBancoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaConexionRecord", b =>
+                {
+                    b.Navigation("Cuentas");
                 });
 #pragma warning restore 612, 618
         }

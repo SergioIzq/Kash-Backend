@@ -1,0 +1,67 @@
+using Kash.Application.Features.Movimientos.Commands.Import.Models;
+
+namespace Kash.Application.Features.Banca;
+
+public sealed record ConfiguracionBanca(bool Configurada, string? ApplicationId, string? NombreAplicacion, string UrlRetorno);
+
+public sealed record BancoDisponible(string Nombre, string Pais, string? Logo, int? MaxDiasConsentimiento);
+
+public sealed record AutorizacionBanco(string UrlAutorizacion);
+
+/// <summary>estado: "activa" · "caduca_pronto" (≤ 7 días) · "caducada" · "error" (mensaje en <see cref="Error"/>).</summary>
+public sealed record ConexionBancaria(
+    Guid Id,
+    string Banco,
+    DateTime ValidaHasta,
+    string Estado,
+    DateTime? UltimaSincronizacion,
+    string? Error,
+    IReadOnlyList<CuentaBancaria> Cuentas);
+
+public sealed record CuentaBancaria(
+    Guid CuentaBancoId,
+    string? Nombre,
+    string? IbanEnmascarado,
+    string? Moneda,
+    decimal? SaldoBanco,
+    DateTime? FechaSaldo,
+    Guid? CuentaKashId,
+    string? CuentaKashNombre,
+    decimal? SaldoKash);
+
+public sealed record SincronizacionResultado(int Nuevos);
+
+/// <summary>Los campos de la previsualización del importador más el id del pendiente y el banco.</summary>
+public sealed record MovimientoBancoPendiente(
+    string Id,
+    string Banco,
+    DateTime Fecha,
+    string Descripcion,
+    decimal Importe,
+    string Tipo,
+    string CuentaNombre,
+    string CategoriaNombre,
+    string ConceptoNombre,
+    string FormaPagoNombre,
+    string? ProveedorNombre,
+    bool EsDuplicado,
+    bool ReglaAplicada,
+    string? ReglaPatron,
+    string? SugerenciaOrigen);
+
+/// <summary>Los campos de MovimientoConfirmar del importador más el id del pendiente.</summary>
+public sealed record MovimientoBancoConfirmar(
+    Guid Id,
+    DateTime Fecha,
+    string Descripcion,
+    decimal Importe,
+    string Tipo,
+    string CuentaNombre,
+    string CategoriaNombre,
+    string ConceptoNombre,
+    string FormaPagoNombre,
+    string? ProveedorNombre)
+{
+    public MovimientoConfirmarDto ComoConfirmar() => new(
+        Fecha, Descripcion, Importe, Tipo, CuentaNombre, CategoriaNombre, ConceptoNombre, FormaPagoNombre, ProveedorNombre);
+}

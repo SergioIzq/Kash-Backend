@@ -56,6 +56,34 @@ public sealed class IngresoProgramado : AbsEntity<IngresoProgramadoId>
     public FormaPagoId FormaPagoId { get; private set; }
     public string HangfireJobId { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// Cuenta remunerada: % de interés anual (TAE). Si tiene valor, cada ejecución crea un ingreso
+    /// calculado sobre el saldo de la cuenta en ese momento en lugar de usar <see cref="Importe"/>.
+    /// </summary>
+    public decimal? InteresAnual { get; private set; }
+
+    public Result EstablecerInteresAnual(decimal? interesAnual)
+    {
+        if (interesAnual is <= 0 or > 100)
+            return Result.Failure(Error.Validation("El interés anual debe estar entre 0 y 100 %."));
+        InteresAnual = interesAnual;
+        return Result.Success();
+    }
+
+    /// <summary>Interés de un periodo de la frecuencia sobre el saldo dado, redondeado a céntimos. 0 si el saldo no es positivo.</summary>
+    public static decimal CalcularInteres(decimal saldo, decimal interesAnual, string frecuencia)
+    {
+        if (saldo <= 0) return 0;
+        var periodosAlAnio = frecuencia.ToUpperInvariant() switch
+        {
+            "DIARIO" => 365m,
+            "SEMANAL" => 52m,
+            "ANUAL" => 1m,
+            _ => 12m // Mensual
+        };
+        return Math.Round(saldo * interesAnual / 100m / periodosAlAnio, 2, MidpointRounding.AwayFromZero);
+    }
+
     public static IngresoProgramado Create(
         Cantidad importe,
         DateTime fechaEjecucion,

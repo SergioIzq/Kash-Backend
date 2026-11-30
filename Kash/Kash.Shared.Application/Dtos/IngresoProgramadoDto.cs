@@ -4,6 +4,8 @@
     {
         public Guid Id { get; init; }
         public decimal Importe { get; init; }
+        /// <summary>% anual si es una cuenta remunerada (importe calculado sobre el saldo); null si el importe es fijo.</summary>
+        public decimal? InteresAnual { get; init; }
         public DateTime FechaEjecucion { get; init; }
         public string? Descripcion { get; init; }
 
