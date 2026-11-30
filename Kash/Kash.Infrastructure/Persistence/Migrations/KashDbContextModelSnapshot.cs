@@ -1041,6 +1041,13 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(500)")
                         .HasColumnName("error");
 
+                    b.Property<string>("EstadoSincronizacion")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasDefaultValue("inactiva")
+                        .HasColumnName("estado_sincronizacion");
+
                     b.Property<string>("Pais")
                         .IsRequired()
                         .HasMaxLength(2)
@@ -1052,6 +1059,18 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)")
                         .HasColumnName("session_id");
+
+                    b.Property<DateTime?>("SincronizacionFinalizadaEn")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("sincronizacion_finalizada_en");
+
+                    b.Property<DateTime?>("SincronizacionIniciadaEn")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("sincronizacion_iniciada_en");
+
+                    b.Property<int?>("SincronizacionNuevos")
+                        .HasColumnType("int")
+                        .HasColumnName("sincronizacion_nuevos");
 
                     b.Property<DateTime?>("UltimaSincronizacion")
                         .HasColumnType("datetime(6)")

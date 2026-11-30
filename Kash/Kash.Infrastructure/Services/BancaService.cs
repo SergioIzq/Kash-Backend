@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Hangfire;
 using Kash.Application.Features.Banca;
 using Kash.Application.Features.Movimientos.Commands.Confirm;
 using Kash.Application.Features.Movimientos.Commands.Import.Models;
@@ -37,6 +38,7 @@ public sealed class BancaService : IBancaService
     private readonly IConfiguration _configuration;
     private readonly ISender _sender;
     private readonly PropuestaMovimientos _propuesta;
+    private readonly IBackgroundJobClient _backgroundJobs;
     private readonly ILogger<BancaService> _logger;
 
     public BancaService(
@@ -46,6 +48,7 @@ public sealed class BancaService : IBancaService
         IConfiguration configuration,
         ISender sender,
         PropuestaMovimientos propuesta,
+        IBackgroundJobClient backgroundJobs,
         ILogger<BancaService> logger)
     {
         _db = db;
@@ -54,6 +57,7 @@ public sealed class BancaService : IBancaService
         _configuration = configuration;
         _sender = sender;
         _propuesta = propuesta;
+        _backgroundJobs = backgroundJobs;
         _logger = logger;
     }
 
@@ -212,8 +216,8 @@ public sealed class BancaService : IBancaService
         await _db.SaveChangesAsync(ct);
         _logger.LogInformation("Conexión bancaria {ConexionId} creada para {UsuarioId} con {Cuentas} cuentas", conexion.Id, usuarioId, conexion.Cuentas.Count);
 
-        // Primera sincronización: saldos ya; los movimientos llegan en cuanto se vincule cada cuenta a una de Kash.
-        await SincronizarConexionAsync(conexion, credenciales, ct);
+        // La primera lectura también va a Hangfire para que el callback de autorización no espere al banco.
+        await SincronizarAsync(usuarioId, conexion.Id, ct);
         return Result.Success((await MapearAsync(usuarioId, [conexion], ct))[0]);
     }
 
@@ -224,21 +228,128 @@ public sealed class BancaService : IBancaService
         return Result.Success<IReadOnlyList<ConexionBancaria>>(await MapearAsync(usuarioId, conexiones, ct));
     }
 
-    public async Task<Result<SincronizacionResultado>> SincronizarAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default)
+    public async Task<Result<SincronizacionEstado>> SincronizarAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default)
     {
-        var conexion = await _db.BancaConexiones.Include(c => c.Cuentas).FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
-        if (conexion is null) return Result.Failure<SincronizacionResultado>(BancaErrors.NoEncontrado);
-        if (conexion.Caducada || conexion.ValidaHasta <= DateTime.UtcNow) return Result.Failure<SincronizacionResultado>(BancaErrors.ConexionCaducada);
-        if (conexion.UltimaSincronizacion > DateTime.UtcNow - EntreSincronizacionesManuales)
-            return Result.Failure<SincronizacionResultado>(BancaErrors.SincronizacionReciente);
+        var ahora = DateTime.UtcNow;
+        var conexion = await _db.BancaConexiones.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
+        if (conexion is null) return Result.Failure<SincronizacionEstado>(BancaErrors.NoEncontrado);
+        if (conexion.Caducada || conexion.ValidaHasta <= ahora)
+            return Result.Failure<SincronizacionEstado>(BancaErrors.ConexionCaducada);
 
-        var credenciales = await CredencialesAsync(usuarioId, ct);
-        if (credenciales is null) return Result.Failure<SincronizacionResultado>(BancaErrors.NoConfigurada);
+        if (EstaEnCurso(conexion.EstadoSincronizacion))
+            return Result.Success(MapearEstadoSincronizacion(conexion));
 
-        var nuevos = await SincronizarConexionAsync(conexion, credenciales, ct);
-        if (conexion.Caducada) return Result.Failure<SincronizacionResultado>(BancaErrors.ConexionCaducada);
-        if (conexion.Error is not null) return Result.Failure<SincronizacionResultado>(BancaErrors.ErrorBanco(conexion.Error));
-        return Result.Success(new SincronizacionResultado(nuevos));
+        if (conexion.UltimaSincronizacion > ahora - EntreSincronizacionesManuales)
+            return Result.Failure<SincronizacionEstado>(BancaErrors.SincronizacionReciente);
+
+        if (await CredencialesAsync(usuarioId, ct) is null)
+            return Result.Failure<SincronizacionEstado>(BancaErrors.NoConfigurada);
+
+        var fechaLimite = ahora - EntreSincronizacionesManuales;
+        var encolada = await _db.BancaConexiones
+            .Where(c => c.Id == conexionId && c.UsuarioId == usuarioId && !c.Caducada && c.ValidaHasta > ahora
+                && c.EstadoSincronizacion != BancaConexionRecord.EstadoSincronizacionPendiente
+                && c.EstadoSincronizacion != BancaConexionRecord.EstadoSincronizacionEnCurso
+                && (c.UltimaSincronizacion == null || c.UltimaSincronizacion <= fechaLimite))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.EstadoSincronizacion, BancaConexionRecord.EstadoSincronizacionPendiente)
+                .SetProperty(c => c.SincronizacionIniciadaEn, ahora)
+                .SetProperty(c => c.SincronizacionFinalizadaEn, (DateTime?)null)
+                .SetProperty(c => c.SincronizacionNuevos, (int?)null)
+                .SetProperty(c => c.Error, (string?)null), ct);
+
+        if (encolada == 0)
+        {
+            var actual = await _db.BancaConexiones.AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
+            if (actual is null) return Result.Failure<SincronizacionEstado>(BancaErrors.NoEncontrado);
+            if (EstaEnCurso(actual.EstadoSincronizacion))
+                return Result.Success(MapearEstadoSincronizacion(actual));
+            if (actual.Caducada || actual.ValidaHasta <= DateTime.UtcNow)
+                return Result.Failure<SincronizacionEstado>(BancaErrors.ConexionCaducada);
+            return Result.Failure<SincronizacionEstado>(BancaErrors.SincronizacionReciente);
+        }
+
+        try
+        {
+            var jobId = _backgroundJobs.Enqueue<IBancaService>(service =>
+                service.EjecutarSincronizacionEnSegundoPlanoAsync(usuarioId, conexionId, CancellationToken.None));
+            if (jobId is null)
+                throw new InvalidOperationException("Hangfire canceló la creación del trabajo de sincronización.");
+        }
+        catch (Exception ex) when (ex is BackgroundJobClientException or InvalidOperationException)
+        {
+            _logger.LogError(ex, "No se pudo encolar la sincronización bancaria {ConexionId}", conexionId);
+            await _db.BancaConexiones.Where(c => c.Id == conexionId && c.UsuarioId == usuarioId
+                    && c.EstadoSincronizacion == BancaConexionRecord.EstadoSincronizacionPendiente)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(c => c.EstadoSincronizacion, BancaConexionRecord.EstadoSincronizacionFallida)
+                    .SetProperty(c => c.SincronizacionFinalizadaEn, DateTime.UtcNow)
+                    .SetProperty(c => c.Error, "No se pudo poner la sincronización en cola."), CancellationToken.None);
+            return Result.Failure<SincronizacionEstado>(BancaErrors.SincronizacionNoDisponible);
+        }
+
+        return await GetSincronizacionAsync(usuarioId, conexionId, ct);
+    }
+
+    public async Task<Result<SincronizacionEstado>> GetSincronizacionAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default)
+    {
+        var conexion = await _db.BancaConexiones.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
+        return conexion is null
+            ? Result.Failure<SincronizacionEstado>(BancaErrors.NoEncontrado)
+            : Result.Success(MapearEstadoSincronizacion(conexion));
+    }
+
+    public async Task EjecutarSincronizacionEnSegundoPlanoAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default)
+    {
+        var ahora = DateTime.UtcNow;
+        var iniciada = await _db.BancaConexiones
+            .Where(c => c.Id == conexionId && c.UsuarioId == usuarioId
+                && (c.EstadoSincronizacion == BancaConexionRecord.EstadoSincronizacionPendiente
+                    || c.EstadoSincronizacion == BancaConexionRecord.EstadoSincronizacionEnCurso))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.EstadoSincronizacion, BancaConexionRecord.EstadoSincronizacionEnCurso)
+                .SetProperty(c => c.SincronizacionIniciadaEn, ahora), ct);
+        if (iniciada == 0) return;
+
+        try
+        {
+            var conexion = await _db.BancaConexiones.Include(c => c.Cuentas)
+                .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, ct);
+            if (conexion is null) return;
+
+            var credenciales = await CredencialesAsync(usuarioId, ct);
+            if (credenciales is null)
+            {
+                await FinalizarSincronizacionFallidaAsync(usuarioId, conexionId, "No se encontró la configuración bancaria.", ct);
+                return;
+            }
+
+            if (conexion.Caducada || conexion.ValidaHasta <= DateTime.UtcNow)
+            {
+                conexion.Caducada = true;
+                conexion.Error = BancaErrors.ConexionCaducada.Message;
+                await _db.SaveChangesAsync(ct);
+                await FinalizarSincronizacionFallidaAsync(usuarioId, conexionId, conexion.Error, ct);
+                return;
+            }
+
+            var nuevos = await SincronizarConexionAsync(conexion, credenciales, ct);
+            conexion.EstadoSincronizacion = conexion.Error is null
+                ? BancaConexionRecord.EstadoSincronizacionCompletada
+                : BancaConexionRecord.EstadoSincronizacionFallida;
+            conexion.SincronizacionFinalizadaEn = DateTime.UtcNow;
+            conexion.SincronizacionNuevos = nuevos;
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Falló la sincronización bancaria en segundo plano para {ConexionId}", conexionId);
+            await FinalizarSincronizacionFallidaAsync(usuarioId, conexionId,
+                "No se pudo completar la sincronización. Inténtalo de nuevo más tarde.", CancellationToken.None);
+        }
     }
 
     public async Task<Result> BorrarConexionAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default)
@@ -369,6 +480,22 @@ public sealed class BancaService : IBancaService
         _logger.LogInformation("Conexión {ConexionId} sincronizada en {Ms} ms: {Nuevos} movimientos nuevos",
             conexion.Id, (DateTime.UtcNow - inicio).TotalMilliseconds, nuevos);
         return nuevos;
+    }
+
+    private static bool EstaEnCurso(string estado)
+        => estado is BancaConexionRecord.EstadoSincronizacionPendiente or BancaConexionRecord.EstadoSincronizacionEnCurso;
+
+    private static SincronizacionEstado MapearEstadoSincronizacion(BancaConexionRecord conexion)
+        => new(conexion.EstadoSincronizacion, conexion.SincronizacionIniciadaEn, conexion.SincronizacionFinalizadaEn,
+            conexion.SincronizacionNuevos, conexion.Error);
+
+    private async Task FinalizarSincronizacionFallidaAsync(Guid usuarioId, Guid conexionId, string error, CancellationToken ct)
+    {
+        await _db.BancaConexiones.Where(c => c.Id == conexionId && c.UsuarioId == usuarioId)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.EstadoSincronizacion, BancaConexionRecord.EstadoSincronizacionFallida)
+                .SetProperty(c => c.SincronizacionFinalizadaEn, DateTime.UtcNow)
+                .SetProperty(c => c.Error, error), ct);
     }
 
     // ---------------------------------------------------------------- Bandeja de pendientes

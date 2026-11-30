@@ -29,7 +29,12 @@ public sealed record CuentaBancaria(
     string? CuentaKashNombre,
     decimal? SaldoKash);
 
-public sealed record SincronizacionResultado(int Nuevos);
+public sealed record SincronizacionEstado(
+    string Estado,
+    DateTime? IniciadaEn,
+    DateTime? FinalizadaEn,
+    int? Nuevos,
+    string? Error);
 
 /// <summary>Los campos de la previsualización del importador más el id del pendiente y el banco.</summary>
 public sealed record MovimientoBancoPendiente(

@@ -64,10 +64,21 @@ public class BancaController : AbsController
     public async Task<IActionResult> GetConexiones(CancellationToken ct)
         => RequireCurrentUserId(out var u) ?? Responder(await _banca.GetConexionesAsync(u, ct));
 
-    /// <summary>Como mucho una vez cada 15 minutos por conexión (429 Banca.SincronizacionReciente).</summary>
+    /// <summary>Encola la sincronización; el resultado se consulta en GET conexiones/{id}/sincronizacion.</summary>
     [HttpPost("conexiones/{id:guid}/sincronizar")]
     public async Task<IActionResult> Sincronizar(Guid id, CancellationToken ct)
-        => RequireCurrentUserId(out var u) ?? Responder(await _banca.SincronizarAsync(u, id, ct));
+    {
+        if (RequireCurrentUserId(out var usuarioId) is { } unauthorized) return unauthorized;
+
+        var resultado = await _banca.SincronizarAsync(usuarioId, id, ct);
+        if (resultado.IsFailure) return Responder(resultado);
+
+        return AcceptedAtAction(nameof(GetSincronizacion), new { id }, resultado.Value);
+    }
+
+    [HttpGet("conexiones/{id:guid}/sincronizacion")]
+    public async Task<IActionResult> GetSincronizacion(Guid id, CancellationToken ct)
+        => RequireCurrentUserId(out var usuarioId) ?? Responder(await _banca.GetSincronizacionAsync(usuarioId, id, ct));
 
     [HttpDelete("conexiones/{id:guid}")]
     public async Task<IActionResult> Desconectar(Guid id, CancellationToken ct)
@@ -91,7 +102,7 @@ public class BancaController : AbsController
     public async Task<IActionResult> Descartar([FromBody] DescartarPendientesRequest request, CancellationToken ct)
         => RequireCurrentUserId(out var u) ?? Responder(await _banca.DescartarPendientesAsync(u, request.Ids ?? [], ct));
 
-    // El kernel no tiene códigos para 429 ni 502.
+    // El kernel no tiene códigos para 429, 502 ni 503.
     private IActionResult Responder<T>(Result<T> result)
         => result.IsFailure && CodigoEspecial(result.Error) is { } status ? StatusCode(status, Result.Failure(result.Error)) : HandleResult(result);
 
@@ -101,6 +112,7 @@ public class BancaController : AbsController
     private static int? CodigoEspecial(Error error) => error.Code switch
     {
         "Banca.SincronizacionReciente" => StatusCodes.Status429TooManyRequests,
+        "Banca.SincronizacionNoDisponible" => StatusCodes.Status503ServiceUnavailable,
         "Banca.ErrorBanco" => StatusCodes.Status502BadGateway,
         _ => null
     };

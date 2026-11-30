@@ -24,6 +24,10 @@ public static class BancaErrors
         "Banca.SincronizacionReciente", "Sincronización reciente",
         "Esta conexión se ha sincronizado hace menos de 15 minutos.", ErrorType.TooManyRequests);
 
+    public static readonly Error SincronizacionNoDisponible = new(
+        "Banca.SincronizacionNoDisponible", "Sincronización no disponible",
+        "No se pudo poner la sincronización en cola. Inténtalo de nuevo más tarde.", ErrorType.Failure);
+
     public static readonly Error ConexionCaducada = new(
         "Banca.ConexionCaducada", "Conexión caducada",
         "El consentimiento con el banco ha caducado. Vuelve a conectar el banco.", ErrorType.Validation);
