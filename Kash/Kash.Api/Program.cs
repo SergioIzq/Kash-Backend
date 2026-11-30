@@ -131,6 +131,11 @@ try
     app.Services.GetRequiredService<IRecurringJobManager>()
         .AddOrUpdate<IPapeleraService>("papelera-purga", s => s.PurgarAsync(CancellationToken.None), Cron.Daily());
 
+    // Lectura automática de los bancos conectados: cada hora en punto, solo las conexiones a las que les toca
+    // (cada una cada 6 horas, el máximo que permiten los bancos sin el usuario presente).
+    app.Services.GetRequiredService<IRecurringJobManager>()
+        .AddOrUpdate<IBancaService>("banca-sincronizacion", s => s.SincronizarTodasAsync(CancellationToken.None), Cron.Hourly());
+
     app.UseSerilogRequestLogging();
 
     // Middleware de manejo de excepciones y resultados (PRIMERO)

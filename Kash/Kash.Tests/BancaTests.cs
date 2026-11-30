@@ -241,7 +241,8 @@ public sealed class BancaTests : IAsyncLifetime
     [Fact]
     public async Task Sesion_caducada_en_Enable_Banking_deja_la_conexion_caducada()
     {
-        await ConectarYVincular();
+        var (conexionId, _) = await ConectarYVincular();
+        await PermitirSincronizarYa(conexionId);
         _banco.SesionCaducada = true;
 
         await Banca(s => s.SincronizarTodasAsync());
@@ -271,6 +272,62 @@ public sealed class BancaTests : IAsyncLifetime
 
         Assert.Equal("Banca.LimiteBancoAlcanzado", reintento.Error.Code);
         Assert.Equal(lecturas, _banco.Lecturas);
+    }
+
+    [Fact]
+    public async Task Job_horario_solo_lee_las_conexiones_a_las_que_les_toca_e_informa_de_la_proxima()
+    {
+        var (conexionId, _) = await ConectarYVincular(); // su SincronizarTodasAsync ya hizo la primera lectura
+        var lecturas = _banco.Lecturas;
+
+        await Banca(s => s.SincronizarTodasAsync());
+        Assert.Equal(lecturas, _banco.Lecturas); // hace menos de 6 horas: no toca
+
+        var conexion = (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single();
+        var esperada = conexion.UltimaSincronizacion!.Value.AddHours(6);
+        Assert.NotNull(conexion.ProximaSincronizacion);
+        Assert.Equal(0, conexion.ProximaSincronizacion!.Value.Minute);
+        Assert.InRange(conexion.ProximaSincronizacion.Value, esperada, esperada.AddHours(1));
+        Assert.Equal(conexion.ProximaSincronizacion, (await Banca(s => s.GetSincronizacionAsync(Usuario, conexionId))).Value.ProximaSincronizacion);
+
+        await PermitirSincronizarYa(conexionId);
+        await Banca(s => s.SincronizarTodasAsync());
+        Assert.Equal(lecturas + 2, _banco.Lecturas); // saldo + movimientos de la única cuenta vinculada
+        Assert.Equal("completada", (await Banca(s => s.GetSincronizacionAsync(Usuario, conexionId))).Value.Estado);
+    }
+
+    [Fact]
+    public async Task Tras_un_fallo_el_job_espera_6_horas_antes_de_reintentar()
+    {
+        var (conexionId, _) = await ConectarYVincular();
+        await PermitirSincronizarYa(conexionId);
+        _banco.LimiteExcedido = true;
+        await Banca(s => s.SincronizarTodasAsync());
+
+        // Aunque el bloqueo ya no estuviera, el fallo reciente impide reintentar en la siguiente hora.
+        await using (var scope = _sp.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<KashDbContext>().BancaConexiones.Where(c => c.Id == conexionId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.SincronizacionBloqueadaHasta, (DateTime?)null));
+        }
+        var lecturas = _banco.Lecturas;
+        await Banca(s => s.SincronizarTodasAsync());
+
+        Assert.Equal(lecturas, _banco.Lecturas);
+        Assert.Equal("fallida", (await Banca(s => s.GetSincronizacionAsync(Usuario, conexionId))).Value.Estado);
+    }
+
+    [Fact]
+    public async Task Sin_cuentas_vinculadas_no_hay_proxima_sincronizacion()
+    {
+        await Configurar(Usuario);
+        await Banca(s => s.IniciarConexionAsync(Usuario, "Mock ASPSP", "ES"));
+        await Banca(s => s.CompletarConexionAsync(Usuario, "code", _banco.Auth!.State));
+
+        await Banca(s => s.SincronizarTodasAsync());
+
+        Assert.Null((await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single().ProximaSincronizacion);
+        Assert.Equal(0, _banco.Lecturas);
     }
 
     [Fact]

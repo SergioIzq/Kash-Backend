@@ -28,6 +28,6 @@ public interface IBancaService
     Task<Result<ImportarMovimientosResult>> ConfirmarPendientesAsync(Guid usuarioId, IReadOnlyList<MovimientoBancoConfirmar> items, CancellationToken ct = default);
     Task<Result<int>> DescartarPendientesAsync(Guid usuarioId, IReadOnlyList<Guid> ids, CancellationToken ct = default);
 
-    /// <summary>Job de Hangfire: sincroniza todas las conexiones vigentes de todos los usuarios.</summary>
+    /// <summary>Job horario de Hangfire: sincroniza las conexiones vigentes a las que ya les toca (cada 6 horas).</summary>
     Task SincronizarTodasAsync(CancellationToken ct = default);
 }
