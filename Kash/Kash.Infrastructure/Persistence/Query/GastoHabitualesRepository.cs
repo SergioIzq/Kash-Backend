@@ -41,7 +41,7 @@ public sealed class GastoHabitualesRepository : ApplicationInterface.IGastoHabit
             LEFT JOIN formas_pago fp ON g.id_forma_pago = fp.id
             LEFT JOIN proveedores prov ON g.id_proveedor = prov.id
             LEFT JOIN personas p ON g.id_persona = p.id
-            WHERE g.id_usuario = @UsuarioId
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId
             GROUP BY
                 g.id_concepto, c.nombre, c.id_categoria, cat.nombre,
                 g.id_cuenta, cta.nombre, g.id_forma_pago, fp.nombre,

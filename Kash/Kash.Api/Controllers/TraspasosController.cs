@@ -1,4 +1,5 @@
-﻿using Kash.Application.Features.Traspasos.Commands;
+﻿using Kash.Application.Features.Papelera;
+using Kash.Application.Features.Traspasos.Commands;
 using Kash.Application.Features.Traspasos.Queries;
 using SergioIzq.AspNetCore.Kernel.Controllers;
 using SergioIzq.Domain.Kernel.Abstractions.Results; // Para Error y Result
@@ -42,7 +43,9 @@ public class TraspasosController : AbsController
     [HttpGet("{id}")]
     public async Task<IActionResult> GetById(Guid id)
     {
-        var query = new GetTraspasoByIdQuery(id);
+        if (RequireCurrentUserId(out var usuarioId) is { } unauthorized) return unauthorized;
+
+        var query = new GetTraspasoByIdQuery(id) { UsuarioId = usuarioId };
         return await SendAndHandleAsync(query);
     }
 
@@ -92,6 +95,16 @@ public class TraspasosController : AbsController
     public async Task<IActionResult> Delete(Guid id)
     {
         var command = new DeleteTraspasoCommand(id);
+        return await SendAndHandleAsync(command);
+    }
+
+    /// <summary>Deshace la eliminación ("Deshacer" del frontend). 404 si no está en la papelera; 409 si ya no se puede.</summary>
+    [HttpPost("{id}/restaurar")]
+    public async Task<IActionResult> Restaurar(Guid id)
+    {
+        if (RequireCurrentUserId(out var usuarioId) is { } unauthorized) return unauthorized;
+
+        var command = new RestaurarMovimientoCommand(TipoMovimiento.Traspaso, id) { UsuarioId = usuarioId };
         return await SendAndHandleAsync(command);
     }
 }

@@ -27,7 +27,7 @@ public class MovimientosController : AbsController
 
     /// <summary>
     /// POST /api/movimientos/previsualizar
-    /// Parsea el extracto (CSV o PDF) y devuelve los movimientos que se CREARÍAN, marcando
+    /// Parsea el extracto (CSV, Excel o PDF) y devuelve los movimientos que se CREARÍAN, marcando
     /// duplicados, para que el usuario los revise y edite. No crea nada.
     /// </summary>
     [HttpPost("previsualizar")]
@@ -57,7 +57,7 @@ public class MovimientosController : AbsController
 
     /// <summary>
     /// POST /api/movimientos/importar
-    /// Importación directa (sin revisión) desde un extracto CSV o PDF de cualquier banco.
+    /// Importación directa (sin revisión) desde un extracto CSV, Excel (.xls/.xlsx, incluido CaixaBank) o PDF de cualquier banco.
     /// </summary>
     [HttpPost("importar")]
     [RequestSizeLimit(10 * 1024 * 1024)]

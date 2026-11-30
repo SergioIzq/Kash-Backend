@@ -41,7 +41,7 @@ public sealed class IngresoHabitualesRepository : ApplicationInterface.IIngresoH
             LEFT JOIN formas_pago fp ON i.id_forma_pago = fp.id
             LEFT JOIN clientes cli ON i.id_cliente = cli.id
             LEFT JOIN personas p ON i.id_persona = p.id
-            WHERE i.id_usuario = @UsuarioId
+            WHERE i.deleted_at IS NULL AND i.id_usuario = @UsuarioId
             GROUP BY
                 i.id_concepto, c.nombre, cat.id, cat.nombre,
                 i.id_cuenta, cta.nombre, i.id_forma_pago, fp.nombre,

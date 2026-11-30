@@ -47,7 +47,7 @@ public sealed class GastoSugerenciaRepository : ApplicationInterface.IGastoSuger
             LEFT JOIN personas p ON g.id_persona = p.id
             LEFT JOIN cuentas cta ON g.id_cuenta = cta.id
             LEFT JOIN formas_pago fp ON g.id_forma_pago = fp.id
-            WHERE g.id_usuario = @UsuarioId AND g.id_concepto = @ConceptoId
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId AND g.id_concepto = @ConceptoId
             ORDER BY g.fecha DESC, g.fecha_creacion DESC
             LIMIT 1";
 

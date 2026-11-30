@@ -32,6 +32,7 @@ namespace Kash.Application
             // Parsers de importación de movimientos bancarios (gastos/ingresos, cualquier banco)
             services.AddScoped<GenericBankCsvParser>();
             services.AddScoped<GenericBankPdfParser>();
+            services.AddScoped<GenericBankExcelParser>();
 
             // Registrar servicios automáticamente por marker interface (SergioIzq.Application.Kernel)
             services.AddMarkedServices(typeof(DependencyInyection).Assembly);

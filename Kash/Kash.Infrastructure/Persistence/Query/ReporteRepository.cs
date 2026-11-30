@@ -29,9 +29,9 @@ public sealed class ReporteRepository : IReporteRepository
             -- 1. Totales del período
             SELECT
                 (SELECT COALESCE(SUM(importe), 0) FROM ingresos
-                 WHERE id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta) AS TotalIngresos,
+                 WHERE deleted_at IS NULL AND id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta) AS TotalIngresos,
                 (SELECT COALESCE(SUM(importe), 0) FROM gastos
-                 WHERE id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta) AS TotalGastos;
+                 WHERE deleted_at IS NULL AND id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta) AS TotalGastos;
 
             -- 2. Ingresos: detalle de cada movimiento (se agrega en memoria por categoría → concepto)
             SELECT cat.nombre AS Categoria, con.nombre AS Concepto, cta.nombre AS Cuenta,
@@ -40,7 +40,7 @@ public sealed class ReporteRepository : IReporteRepository
             INNER JOIN conceptos con ON i.id_concepto = con.id
             INNER JOIN categorias cat ON con.id_categoria = cat.id
             INNER JOIN cuentas cta ON i.id_cuenta = cta.id
-            WHERE i.id_usuario = @UsuarioId AND i.fecha BETWEEN @Desde AND @Hasta
+            WHERE i.deleted_at IS NULL AND i.id_usuario = @UsuarioId AND i.fecha BETWEEN @Desde AND @Hasta
             ORDER BY cat.nombre, con.nombre, i.fecha;
 
             -- 3. Gastos: detalle de cada movimiento
@@ -50,7 +50,7 @@ public sealed class ReporteRepository : IReporteRepository
             INNER JOIN conceptos con ON g.id_concepto = con.id
             INNER JOIN categorias cat ON con.id_categoria = cat.id
             INNER JOIN cuentas cta ON g.id_cuenta = cta.id
-            WHERE g.id_usuario = @UsuarioId AND g.fecha BETWEEN @Desde AND @Hasta
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId AND g.fecha BETWEEN @Desde AND @Hasta
             ORDER BY cat.nombre, con.nombre, g.fecha;
 
             -- 4. Desglose por cuenta (ingresos y gastos)
@@ -59,10 +59,10 @@ public sealed class ReporteRepository : IReporteRepository
                    COALESCE(SUM(CASE WHEN t.tipo = 'G' THEN t.importe END), 0) AS Gastos
             FROM (
                 SELECT id_cuenta, importe, 'I' AS tipo FROM ingresos
-                WHERE id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
+                WHERE deleted_at IS NULL AND id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
                 UNION ALL
                 SELECT id_cuenta, importe, 'G' AS tipo FROM gastos
-                WHERE id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
+                WHERE deleted_at IS NULL AND id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
             ) t
             INNER JOIN cuentas cta ON t.id_cuenta = cta.id
             GROUP BY cta.id, cta.nombre
@@ -74,10 +74,10 @@ public sealed class ReporteRepository : IReporteRepository
                    COALESCE(SUM(CASE WHEN t.tipo = 'G' THEN t.importe END), 0) AS Gastos
             FROM (
                 SELECT id_forma_pago, importe, 'I' AS tipo FROM ingresos
-                WHERE id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
+                WHERE deleted_at IS NULL AND id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
                 UNION ALL
                 SELECT id_forma_pago, importe, 'G' AS tipo FROM gastos
-                WHERE id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
+                WHERE deleted_at IS NULL AND id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
             ) t
             INNER JOIN formas_pago fp ON t.id_forma_pago = fp.id
             GROUP BY fp.id, fp.nombre
@@ -90,12 +90,12 @@ public sealed class ReporteRepository : IReporteRepository
             FROM (
                 SELECT YEAR(fecha) AS Anio, MONTH(fecha) AS Mes, 'I' AS tipo, SUM(importe) AS Total
                 FROM ingresos
-                WHERE id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
+                WHERE deleted_at IS NULL AND id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
                 GROUP BY YEAR(fecha), MONTH(fecha)
                 UNION ALL
                 SELECT YEAR(fecha) AS Anio, MONTH(fecha) AS Mes, 'G' AS tipo, SUM(importe) AS Total
                 FROM gastos
-                WHERE id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
+                WHERE deleted_at IS NULL AND id_usuario = @UsuarioId AND fecha BETWEEN @Desde AND @Hasta
                 GROUP BY YEAR(fecha), MONTH(fecha)
             ) t
             GROUP BY t.Anio, t.Mes

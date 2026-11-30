@@ -1,4 +1,5 @@
-﻿using Kash.Application.Features.Gastos.Commands;
+﻿using Kash.Application.Features.Papelera;
+using Kash.Application.Features.Gastos.Commands;
 using Kash.Application.Features.Gastos.Queries;
 using Kash.Application.Features.Gastos.Queries.GetExcel;
 using Kash.Application.Features.Gastos.Queries.GetPeriodo;
@@ -94,7 +95,9 @@ public class GastosController : AbsController
     [HttpGet("{id}")]
     public async Task<IActionResult> GetById(Guid id)
     {
-        var query = new GetGastoByIdQuery(id);
+        if (RequireCurrentUserId(out var usuarioId) is { } unauthorized) return unauthorized;
+
+        var query = new GetGastoByIdQuery(id) { UsuarioId = usuarioId };
         return await SendAndHandleAsync(query);
     }
 
@@ -207,6 +210,16 @@ public class GastosController : AbsController
     public async Task<IActionResult> Delete(Guid id)
     {
         var command = new DeleteGastoCommand(id);
+        return await SendAndHandleAsync(command);
+    }
+
+    /// <summary>Deshace la eliminación ("Deshacer" del frontend). 404 si no está en la papelera; 409 si ya no se puede.</summary>
+    [HttpPost("{id}/restaurar")]
+    public async Task<IActionResult> Restaurar(Guid id)
+    {
+        if (RequireCurrentUserId(out var usuarioId) is { } unauthorized) return unauthorized;
+
+        var command = new RestaurarMovimientoCommand(TipoMovimiento.Gasto, id) { UsuarioId = usuarioId };
         return await SendAndHandleAsync(command);
     }
 }

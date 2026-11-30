@@ -18,7 +18,8 @@ namespace Kash.Infrastructure.Persistence.Data.Traspasos
         protected override ReadRepositoryConfiguration ConfigureRepository()
         {
             return ReadRepositoryConfiguration.WithJoins(
-                tableName: "traspasos",
+                // Tabla derivada: el kernel no admite un WHERE base y así todas sus consultas excluyen los eliminados.
+                tableName: "(SELECT * FROM traspasos WHERE deleted_at IS NULL)",
                 tableAlias: "t",
                 selectColumns: new List<string>
                 {

@@ -33,7 +33,8 @@ public sealed class DeleteGastoCommandHandler
         // 1. Cargar la entidad real desde la base de datos
         var gasto = await _writeRepository.GetByIdAsync(id, cancellationToken);
 
-        if (gasto == null)
+        // Mismo 404 si no existe o es de otro usuario: no se revela cuál.
+        if (gasto == null || gasto.UsuarioId.Value != _userContext.UserId)
         {
             return null;
         }

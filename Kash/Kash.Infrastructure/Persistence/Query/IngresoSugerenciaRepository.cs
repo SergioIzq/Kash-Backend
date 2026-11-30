@@ -46,7 +46,7 @@ public sealed class IngresoSugerenciaRepository : ApplicationInterface.IIngresoS
             LEFT JOIN personas p ON i.id_persona = p.id
             LEFT JOIN cuentas cta ON i.id_cuenta = cta.id
             LEFT JOIN formas_pago fp ON i.id_forma_pago = fp.id
-            WHERE i.id_usuario = @UsuarioId AND i.id_concepto = @ConceptoId
+            WHERE i.deleted_at IS NULL AND i.id_usuario = @UsuarioId AND i.id_concepto = @ConceptoId
             ORDER BY i.fecha DESC, i.fecha_creacion DESC
             LIMIT 1";
 

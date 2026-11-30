@@ -7,7 +7,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace Kash.Domain;
 
 [Table("traspasos")]
-public sealed class Traspaso : AbsEntity<TraspasoId>
+public sealed class Traspaso : AbsEntity<TraspasoId>, IMovimientoEliminable
 {
     private Traspaso() : base(TraspasoId.Create(Guid.NewGuid()).Value)
     {
@@ -116,6 +116,19 @@ cuentaDestino,
                 cuentaDestino,
                 importe));
         }
+    }
+
+    /// <summary>Fecha UTC del borrado lógico; null si el traspaso está activo.</summary>
+    public DateTime? DeletedAt { get; private set; }
+
+    /// <summary>
+    /// Deshace el borrado lógico y vuelve a aplicar el traspaso al saldo de las dos cuentas
+    /// (mismo evento que el alta, así el saldo se recalcula con la lógica de siempre).
+    /// </summary>
+    public void Restaurar()
+    {
+        DeletedAt = null;
+        AddDomainEvent(new TraspasoCreadoEvent(Id, CuentaOrigenId, CuentaDestinoId, Importe));
     }
 
     /// <summary>

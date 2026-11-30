@@ -12,6 +12,10 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
         public void Configure(EntityTypeBuilder<Traspaso> builder)
         {
             builder.ToTable("traspasos");
+
+            // Borrado lógico: los eliminados no salen en ninguna consulta EF (restaurar/purgar usan IgnoreQueryFilters).
+            builder.Property(e => e.DeletedAt).HasColumnName("deleted_at");
+            builder.HasQueryFilter(e => e.DeletedAt == null);
             builder.HasKey(e => e.Id);
             builder.Property(e => e.Id).HasColumnName("id").ValueGeneratedOnAdd().HasConversion(
                 id => id.Value,

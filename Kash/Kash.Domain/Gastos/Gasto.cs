@@ -7,7 +7,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace Kash.Domain;
 
 [Table("gastos")]
-public sealed class Gasto : AbsEntity<GastoId>
+public sealed class Gasto : AbsEntity<GastoId>, IMovimientoEliminable
 {
     // Constructor privado sin parámetros para EF Core
     private Gasto() : base(GastoId.Create(Guid.NewGuid()).Value)
@@ -124,6 +124,19 @@ FechaRegistro fecha,
                 cuentaId,
                 importe));
         }
+    }
+
+    /// <summary>Fecha UTC del borrado lógico; null si el gasto está activo.</summary>
+    public DateTime? DeletedAt { get; private set; }
+
+    /// <summary>
+    /// Deshace el borrado lógico y vuelve a aplicar el gasto al saldo de la cuenta
+    /// (mismo evento que el alta, así el saldo se recalcula con la lógica de siempre).
+    /// </summary>
+    public void Restaurar()
+    {
+        DeletedAt = null;
+        AddDomainEvent(new GastoCreadoEvent(Id, CuentaId, Importe));
     }
 
     /// <summary>

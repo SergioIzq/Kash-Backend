@@ -25,7 +25,7 @@ public sealed class GastoPeriodoRepository : ApplicationInterface.IGastoPeriodoR
     {
         using var connection = _dbConnectionFactory.CreateConnection();
 
-        const string whereClause = "g.id_usuario = @UsuarioId AND g.fecha BETWEEN @FechaInicio AND @FechaFin";
+        const string whereClause = "g.deleted_at IS NULL AND g.id_usuario = @UsuarioId AND g.fecha BETWEEN @FechaInicio AND @FechaFin";
 
         var parametros = new DynamicParameters();
         parametros.Add("UsuarioId", usuarioId);

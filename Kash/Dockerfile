@@ -13,7 +13,8 @@ COPY Kash.Shared.Application/Kash.Shared.Application.csproj Kash.Shared.Applicat
 COPY Kash.Shared.Domain/Kash.Shared.Domain.csproj Kash.Shared.Domain/
 
 # Restaurar dependencias
-RUN dotnet restore
+# Solo la API: la solución incluye Kash.Tests, que no se copia a la imagen
+RUN dotnet restore Kash.Api/Kash.Api.csproj
 
 # Copiar el resto del código fuente
 COPY . .
