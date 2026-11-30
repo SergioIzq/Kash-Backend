@@ -29,6 +29,12 @@ public sealed class EnableBankingException(int status, string? codigo, string me
 
     /// <summary>La sesión ya no sirve: el usuario tiene que volver a conectar el banco.</summary>
     public bool SesionCaducada => Codigo is not null && CodigosSesionCaducada.Contains(Codigo);
+
+    /// <summary>
+    /// El banco ha agotado los accesos permitidos para el consentimiento (PSD2: unas 4 lecturas al día sin el
+    /// usuario presente). Reintentar antes de que se reinicie el contador solo gasta más llamadas.
+    /// </summary>
+    public bool LimiteExcedido => Codigo == "ASPSP_RATE_LIMIT_EXCEEDED" || Status == 429;
 }
 
 /// <summary>

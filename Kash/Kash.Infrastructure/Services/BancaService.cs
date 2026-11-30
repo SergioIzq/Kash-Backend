@@ -27,7 +27,8 @@ namespace Kash.Infrastructure.Services;
 public sealed class BancaService : IBancaService
 {
     private static readonly TimeSpan VidaState = TimeSpan.FromMinutes(15);
-    private static readonly TimeSpan EntreSincronizacionesManuales = TimeSpan.FromMinutes(15);
+    // Los bancos permiten unas 4 lecturas al día por consentimiento sin el usuario presente (PSD2).
+    private static readonly TimeSpan EntreSincronizacionesManuales = TimeSpan.FromHours(6);
     private static readonly TimeSpan MaxDuracionSincronizacion = TimeSpan.FromMinutes(4);
     private static readonly TimeSpan MaxAntiguedadEstadoEnCurso = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan AvisoCaducidad = TimeSpan.FromDays(7);
@@ -242,6 +243,9 @@ public sealed class BancaService : IBancaService
         if (EstaEnCurso(conexion.EstadoSincronizacion))
             return Result.Success(MapearEstadoSincronizacion(conexion));
 
+        if (conexion.SincronizacionBloqueadaHasta > ahora)
+            return Result.Failure<SincronizacionEstado>(BancaErrors.LimiteBancoAlcanzado);
+
         if (conexion.UltimaSincronizacion > ahora - EntreSincronizacionesManuales)
             return Result.Failure<SincronizacionEstado>(BancaErrors.SincronizacionReciente);
 
@@ -253,6 +257,7 @@ public sealed class BancaService : IBancaService
             .Where(c => c.Id == conexionId && c.UsuarioId == usuarioId && !c.Caducada && c.ValidaHasta > ahora
                 && c.EstadoSincronizacion != BancaConexionRecord.EstadoSincronizacionPendiente
                 && c.EstadoSincronizacion != BancaConexionRecord.EstadoSincronizacionEnCurso
+                && (c.SincronizacionBloqueadaHasta == null || c.SincronizacionBloqueadaHasta <= ahora)
                 && (c.UltimaSincronizacion == null || c.UltimaSincronizacion <= fechaLimite))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(c => c.EstadoSincronizacion, BancaConexionRecord.EstadoSincronizacionPendiente)
@@ -270,6 +275,8 @@ public sealed class BancaService : IBancaService
                 return Result.Success(MapearEstadoSincronizacion(actual));
             if (actual.Caducada || actual.ValidaHasta <= DateTime.UtcNow)
                 return Result.Failure<SincronizacionEstado>(BancaErrors.ConexionCaducada);
+            if (actual.SincronizacionBloqueadaHasta > DateTime.UtcNow)
+                return Result.Failure<SincronizacionEstado>(BancaErrors.LimiteBancoAlcanzado);
             return Result.Failure<SincronizacionEstado>(BancaErrors.SincronizacionReciente);
         }
 
@@ -428,7 +435,9 @@ public sealed class BancaService : IBancaService
     {
         var ahora = DateTime.UtcNow;
         var conexiones = await _db.BancaConexiones.AsTracking().Include(c => c.Cuentas)
-            .Where(c => !c.Caducada && c.ValidaHasta > ahora).ToListAsync(ct);
+            .Where(c => !c.Caducada && c.ValidaHasta > ahora
+                && (c.SincronizacionBloqueadaHasta == null || c.SincronizacionBloqueadaHasta <= ahora))
+            .ToListAsync(ct);
 
         foreach (var porUsuario in conexiones.GroupBy(c => c.UsuarioId))
         {
@@ -442,24 +451,32 @@ public sealed class BancaService : IBancaService
     }
 
     /// <summary>
-    /// Saldo de todas las cuentas y movimientos BOOK de las vinculadas (desde la última lectura menos 3 días de
-    /// margen, o los últimos 90 días la primera vez). Los errores quedan en la conexión, no se propagan.
+    /// Saldo y movimientos BOOK solo de las cuentas vinculadas a Kash (desde la última lectura menos 3 días de
+    /// margen, o los últimos 90 días la primera vez): cada llamada gasta accesos del límite diario del banco.
+    /// Los errores quedan en la conexión, no se propagan.
     /// </summary>
     private async Task<int> SincronizarConexionAsync(BancaConexionRecord conexion, EnableBankingCredenciales credenciales, CancellationToken ct)
     {
         var inicio = DateTime.UtcNow;
         var nuevos = 0;
+        var vinculadas = conexion.Cuentas.Where(c => c.CuentaKashId is not null).ToList();
+        if (vinculadas.Count == 0)
+        {
+            // Sin llamar al banco y sin tocar UltimaSincronizacion: así se puede sincronizar nada más vincular.
+            conexion.Error = null;
+            _logger.LogInformation("Conexión {ConexionId} sin cuentas vinculadas: no se consulta al banco", conexion.Id);
+            return 0;
+        }
+
         try
         {
-            foreach (var cuenta in conexion.Cuentas)
+            foreach (var cuenta in vinculadas)
             {
                 if (await _client.GetSaldoAsync(credenciales, cuenta.AccountUid, ct) is { } saldo)
                 {
                     cuenta.SaldoBanco = saldo.Importe;
                     cuenta.FechaSaldo = (saldo.Fecha ?? DateTimeOffset.UtcNow).UtcDateTime;
                 }
-
-                if (cuenta.CuentaKashId is null) continue;
 
                 var desde = DateOnly.FromDateTime(cuenta.UltimaLectura?.AddDays(-DiasMargen) ?? DateTime.UtcNow.AddDays(-DiasPrimeraLectura));
                 var movimientos = await _client.GetMovimientosAsync(credenciales, cuenta.AccountUid, desde, ct);
@@ -499,6 +516,14 @@ public sealed class BancaService : IBancaService
             conexion.Caducada = true;
             _logger.LogInformation("Conexión bancaria {ConexionId} caducada ({Codigo})", conexion.Id, ex.Codigo);
         }
+        catch (EnableBankingException ex) when (ex.LimiteExcedido)
+        {
+            // El contador del banco se reinicia a diario; 00:00 UTC cae siempre después de la medianoche española.
+            conexion.SincronizacionBloqueadaHasta = DateTime.UtcNow.Date.AddDays(1);
+            conexion.Error = BancaErrors.LimiteBancoAlcanzado.Message;
+            _logger.LogWarning("Límite de accesos del banco alcanzado en la conexión {ConexionId} ({Codigo}); bloqueada hasta {Hasta:u}",
+                conexion.Id, ex.Codigo, conexion.SincronizacionBloqueadaHasta);
+        }
         catch (EnableBankingException ex)
         {
             conexion.Error = Recortar($"{ex.Codigo ?? $"HTTP {ex.Status}"}: {ex.Message}");
@@ -521,7 +546,10 @@ public sealed class BancaService : IBancaService
 
     private static SincronizacionEstado MapearEstadoSincronizacion(BancaConexionRecord conexion)
         => new(conexion.EstadoSincronizacion, conexion.SincronizacionIniciadaEn, conexion.SincronizacionFinalizadaEn,
-            conexion.SincronizacionNuevos, conexion.Error);
+            conexion.SincronizacionNuevos, conexion.Error,
+            conexion.SincronizacionBloqueadaHasta > DateTime.UtcNow
+                ? DateTime.SpecifyKind(conexion.SincronizacionBloqueadaHasta.Value, DateTimeKind.Utc)
+                : null);
 
     private async Task FinalizarSincronizacionFallidaAsync(Guid usuarioId, Guid conexionId, string error, CancellationToken ct)
     {

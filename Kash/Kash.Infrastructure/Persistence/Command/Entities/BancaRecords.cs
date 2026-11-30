@@ -39,6 +39,8 @@ public sealed class BancaConexionRecord
     public DateTime? SincronizacionIniciadaEn { get; set; }
     public DateTime? SincronizacionFinalizadaEn { get; set; }
     public int? SincronizacionNuevos { get; set; }
+    /// <summary>El banco devolvió su límite diario de accesos: no se le vuelve a llamar hasta esta fecha (UTC).</summary>
+    public DateTime? SincronizacionBloqueadaHasta { get; set; }
     /// <summary>Último error del banco o de la sincronización (sin datos personales).</summary>
     public string? Error { get; set; }
     /// <summary>Enable Banking ha dicho que la sesión ya no vale (caducada, revocada o cerrada).</summary>

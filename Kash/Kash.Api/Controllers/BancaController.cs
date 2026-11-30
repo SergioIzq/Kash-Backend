@@ -111,7 +111,7 @@ public class BancaController : AbsController
 
     private static int? CodigoEspecial(Error error) => error.Code switch
     {
-        "Banca.SincronizacionReciente" => StatusCodes.Status429TooManyRequests,
+        "Banca.SincronizacionReciente" or "Banca.LimiteBancoAlcanzado" => StatusCodes.Status429TooManyRequests,
         "Banca.SincronizacionNoDisponible" => StatusCodes.Status503ServiceUnavailable,
         "Banca.ErrorBanco" => StatusCodes.Status502BadGateway,
         _ => null

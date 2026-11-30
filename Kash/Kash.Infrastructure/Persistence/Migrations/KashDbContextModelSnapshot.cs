@@ -1043,6 +1043,7 @@ namespace Kash.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("EstadoSincronizacion")
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
                         .HasMaxLength(16)
                         .HasColumnType("varchar(16)")
                         .HasDefaultValue("inactiva")
@@ -1059,6 +1060,10 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)")
                         .HasColumnName("session_id");
+
+                    b.Property<DateTime?>("SincronizacionBloqueadaHasta")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("sincronizacion_bloqueada_hasta");
 
                     b.Property<DateTime?>("SincronizacionFinalizadaEn")
                         .HasColumnType("datetime(6)")

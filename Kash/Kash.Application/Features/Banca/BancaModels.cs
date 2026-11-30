@@ -34,7 +34,9 @@ public sealed record SincronizacionEstado(
     DateTime? IniciadaEn,
     DateTime? FinalizadaEn,
     int? Nuevos,
-    string? Error);
+    string? Error,
+    /// <summary>Si el banco agotó su límite diario: hasta cuándo no se puede sincronizar (UTC).</summary>
+    DateTime? BloqueadaHasta = null);
 
 /// <summary>Los campos de la previsualización del importador más el id del pendiente y el banco.</summary>
 public sealed record MovimientoBancoPendiente(
