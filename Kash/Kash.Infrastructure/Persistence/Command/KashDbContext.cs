@@ -21,6 +21,14 @@ public class KashDbContext : KernelDbContext
     public DbSet<MovimientoExtraRecord> MovimientosExtra => Set<MovimientoExtraRecord>();
     public DbSet<ObjetivoAhorroRecord> ObjetivosAhorro => Set<ObjetivoAhorroRecord>();
 
+    // Conexión bancaria (Enable Banking)
+    public DbSet<BancaConfiguracionRecord> BancaConfiguraciones => Set<BancaConfiguracionRecord>();
+    public DbSet<BancaAutorizacionRecord> BancaAutorizaciones => Set<BancaAutorizacionRecord>();
+    public DbSet<BancaConexionRecord> BancaConexiones => Set<BancaConexionRecord>();
+    public DbSet<BancaCuentaRecord> BancaCuentas => Set<BancaCuentaRecord>();
+    public DbSet<BancaMovimientoRecord> BancaMovimientos => Set<BancaMovimientoRecord>();
+    public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
+
     protected override Assembly DomainAssembly => typeof(Gasto).Assembly;
 
     /// <summary>

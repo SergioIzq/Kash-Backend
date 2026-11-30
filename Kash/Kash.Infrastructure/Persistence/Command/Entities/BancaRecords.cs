@@ -1,0 +1,90 @@
+namespace Kash.Infrastructure.Persistence.Command.Entities;
+
+/// <summary>Aplicación de Enable Banking del usuario. La clave privada va cifrada con Data Protection.</summary>
+public sealed class BancaConfiguracionRecord
+{
+    public Guid UsuarioId { get; set; }
+    public string ApplicationId { get; set; } = null!;
+    public string? NombreAplicacion { get; set; }
+    public string ClavePrivadaCifrada { get; set; } = null!;
+    public DateTime FechaActualizacion { get; set; }
+}
+
+/// <summary>state de un POST /auth en curso (protección CSRF): caduca a los 15 minutos.</summary>
+public sealed class BancaAutorizacionRecord
+{
+    public string State { get; set; } = null!;
+    public Guid UsuarioId { get; set; }
+    public string Banco { get; set; } = null!;
+    public string Pais { get; set; } = null!;
+    public DateTime ExpiraEn { get; set; }
+}
+
+public sealed class BancaConexionRecord
+{
+    public Guid Id { get; set; }
+    public Guid UsuarioId { get; set; }
+    public string SessionId { get; set; } = null!;
+    public string Banco { get; set; } = null!;
+    public string Pais { get; set; } = null!;
+    public DateTime ValidaHasta { get; set; }
+    public DateTime? UltimaSincronizacion { get; set; }
+    /// <summary>Último error del banco (sin datos personales); null si la última sincronización fue bien.</summary>
+    public string? Error { get; set; }
+    /// <summary>Enable Banking ha dicho que la sesión ya no vale (caducada, revocada o cerrada).</summary>
+    public bool Caducada { get; set; }
+
+    public List<BancaCuentaRecord> Cuentas { get; set; } = [];
+}
+
+public sealed class BancaCuentaRecord
+{
+    public Guid Id { get; set; }
+    public Guid ConexionId { get; set; }
+    public Guid UsuarioId { get; set; }
+    /// <summary>uid de la cuenta en la sesión de Enable Banking.</summary>
+    public string AccountUid { get; set; } = null!;
+    public string? Nombre { get; set; }
+    public string? IbanEnmascarado { get; set; }
+    public string? Moneda { get; set; }
+    public decimal? SaldoBanco { get; set; }
+    public DateTime? FechaSaldo { get; set; }
+    /// <summary>Cuenta de Kash vinculada; solo los movimientos de cuentas vinculadas pasan a la bandeja.</summary>
+    public Guid? CuentaKashId { get; set; }
+    /// <summary>Última lectura de movimientos de esta cuenta (null = nunca: se leen los últimos 90 días).</summary>
+    public DateTime? UltimaLectura { get; set; }
+}
+
+/// <summary>
+/// Movimiento leído del banco. Se guarda tal cual (sin clasificar): la propuesta de categoría y los duplicados
+/// se calculan al pedir la bandeja, con las reglas y el historial de ese momento. Las filas aceptadas o
+/// descartadas se conservan para no volver a crear el mismo pendiente.
+/// </summary>
+public sealed class BancaMovimientoRecord
+{
+    public Guid Id { get; set; }
+    public Guid UsuarioId { get; set; }
+    public Guid CuentaBancoId { get; set; }
+    /// <summary>transaction_id, si no entry_reference, si no un hash de fecha + importe + texto + cuenta.</summary>
+    public string ClaveExterna { get; set; } = null!;
+    public DateTime Fecha { get; set; }
+    public string Descripcion { get; set; } = null!;
+    /// <summary>Siempre positivo; el signo está en <see cref="EsGasto"/>.</summary>
+    public decimal Importe { get; set; }
+    public bool EsGasto { get; set; }
+    /// <summary>"pendiente" · "aceptado" · "descartado".</summary>
+    public string Estado { get; set; } = EstadoPendiente;
+    public DateTime FechaLectura { get; set; }
+
+    public const string EstadoPendiente = "pendiente";
+    public const string EstadoAceptado = "aceptado";
+    public const string EstadoDescartado = "descartado";
+}
+
+/// <summary>Claves de ASP.NET Core Data Protection en la BD, para que sobrevivan a los despliegues de Docker.</summary>
+public sealed class DataProtectionKeyRecord
+{
+    public int Id { get; set; }
+    public string? FriendlyName { get; set; }
+    public string Xml { get; set; } = null!;
+}

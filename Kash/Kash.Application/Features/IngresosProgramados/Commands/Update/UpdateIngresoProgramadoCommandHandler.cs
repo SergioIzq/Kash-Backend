@@ -175,6 +175,9 @@ public sealed class UpdateIngresoProgramadoCommandHandler
             descripcionVO
         );
 
+        if (result.IsSuccess)
+            result = entity.EstablecerInteresAnual(command.InteresAnual);
+
         // Si el resultado es un fallo, lanzar excepción
         if (result.IsFailure)
         {

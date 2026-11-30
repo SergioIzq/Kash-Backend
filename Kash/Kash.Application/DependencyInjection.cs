@@ -33,6 +33,7 @@ namespace Kash.Application
             services.AddScoped<GenericBankCsvParser>();
             services.AddScoped<GenericBankPdfParser>();
             services.AddScoped<GenericBankExcelParser>();
+            services.AddScoped<Features.Movimientos.Commands.Preview.PropuestaMovimientos>();
 
             // Registrar servicios automáticamente por marker interface (SergioIzq.Application.Kernel)
             services.AddMarkedServices(typeof(DependencyInyection).Assembly);

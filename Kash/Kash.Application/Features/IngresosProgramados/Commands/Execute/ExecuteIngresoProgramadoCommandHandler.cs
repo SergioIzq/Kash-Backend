@@ -20,6 +20,7 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
 {
     private readonly IIngresoProgramadoReadRepository _ingresoProgramadoReadRepository;
     private readonly IReadRepository<Usuario, UsuarioDto, UsuarioId> _usuarioReadRepository;
+    private readonly IReadRepository<Cuenta, CuentaDto, CuentaId> _cuentaReadRepository;
     private readonly IMediator _mediator;
     private readonly IEmailService _emailService;
     private readonly ILogger<ExecuteIngresoProgramadoCommandHandler> _logger;
@@ -27,12 +28,14 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
     public ExecuteIngresoProgramadoCommandHandler(
         IIngresoProgramadoReadRepository ingresoProgramadoReadRepository,
         IReadRepository<Usuario, UsuarioDto, UsuarioId> usuarioReadRepository,
+        IReadRepository<Cuenta, CuentaDto, CuentaId> cuentaReadRepository,
         IMediator mediator,
         IEmailService emailService,
         ILogger<ExecuteIngresoProgramadoCommandHandler> logger)
     {
         _ingresoProgramadoReadRepository = ingresoProgramadoReadRepository;
         _usuarioReadRepository = usuarioReadRepository;
+        _cuentaReadRepository = cuentaReadRepository;
         _mediator = mediator;
         _emailService = emailService;
         _logger = logger;
@@ -67,10 +70,23 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
                 return Result.Success();
             }
 
+            // Cuenta remunerada: el importe es el interés del periodo sobre el saldo actual de la cuenta.
+            var importe = ingresoProgramado.Importe;
+            if (ingresoProgramado.InteresAnual is { } interesAnual)
+            {
+                var cuenta = await _cuentaReadRepository.GetReadModelByIdAsync(ingresoProgramado.CuentaId, cancellationToken);
+                importe = IngresoProgramado.CalcularInteres(cuenta?.Saldo ?? 0, interesAnual, ingresoProgramado.Frecuencia);
+                if (importe <= 0)
+                {
+                    _logger.LogInformation("IngresoProgramado {IngresoProgramadoId}: saldo sin interés que abonar, se omite", request.hangfireId);
+                    return Result.Success();
+                }
+            }
+
             // 2. Crear el ingreso real
             var createIngresoCommand = new CreateIngresoCommand
             {
-                Importe = ingresoProgramado.Importe,
+                Importe = importe,
                 Fecha = DateTime.Now,
                 ConceptoId = ingresoProgramado.ConceptoId,
                 CategoriaId = ingresoProgramado.CategoriaId,
@@ -92,7 +108,7 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
                 }
 
                 // NUEVO: Enviar email de notificación al usuario
-                await EnviarEmailNotificacionAsync(ingresoProgramado, cancellationToken);
+                await EnviarEmailNotificacionAsync(ingresoProgramado with { Importe = importe }, cancellationToken);
             }
             else
             {

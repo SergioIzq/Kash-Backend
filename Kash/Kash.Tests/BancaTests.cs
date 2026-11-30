@@ -1,0 +1,331 @@
+using System.Security.Cryptography;
+using Kash.Application.Features.Banca;
+using Kash.Application.Features.Movimientos.Commands.Preview;
+using Kash.Application.Interfaces;
+using Kash.Application.Interfaces.Repositories;
+using Kash.Domain;
+using Kash.Infrastructure.Persistence.Command;
+using Kash.Infrastructure.Persistence.Command.Entities;
+using Kash.Infrastructure.Services;
+using Kash.Shared.Application.Dtos;
+using Kash.Shared.Domain.ValueObjects;
+using Kash.Shared.Domain.ValueObjects.Ids;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using SergioIzq.Application.Kernel.Interfaces;
+using Xunit;
+
+namespace Kash.Tests;
+
+/// <summary>Conexión bancaria con Enable Banking simulado, sobre SQLite.</summary>
+public sealed class BancaTests : IAsyncLifetime
+{
+    private static readonly Guid Usuario = Guid.NewGuid();
+    private static readonly Guid Otro = Guid.NewGuid();
+    private static readonly string ClavePem = RSA.Create(2048).ExportRSAPrivateKeyPem();
+
+    private readonly SqliteConnection _conexion = new("Data Source=:memory:;Foreign Keys=False");
+    private readonly EnableBankingFalso _banco = new();
+    private readonly CreadorFalso _creador = new();
+    private ServiceProvider _sp = null!;
+
+    public async Task InitializeAsync()
+    {
+        await _conexion.OpenAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Kash:Frontend:BaseUrl"] = "https://kash.test/" }).Build());
+        services.AddDbContext<KashDbContext>(o => o.UseSqlite(_conexion));
+        services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+        services.AddSingleton<IEnableBankingClient>(_banco);
+        services.AddSingleton<IMovimientoBulkCreator>(_creador);
+        services.AddSingleton<IMovimientoDuplicadoChecker, SinDuplicados>();
+        services.AddSingleton<IReglaCategorizacionReadRepository, SinReglas>();
+        services.AddScoped<IClasificadorMovimientos, ClasificadorMovimientosService>();
+        services.AddScoped<PropuestaMovimientos>();
+        services.AddScoped<IUserContext>(_ => new UsuarioFijo(Usuario));
+        services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblyContaining<PropuestaMovimientos>());
+        services.AddScoped<BancaService>();
+        _sp = services.BuildServiceProvider();
+
+        await using var scope = _sp.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<KashDbContext>().Database.EnsureCreatedAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await _sp.DisposeAsync();
+        await _conexion.DisposeAsync();
+    }
+
+    // ---------- Credenciales ----------
+
+    [Fact]
+    public async Task Guardar_credenciales_validas_las_cifra_y_nunca_devuelve_la_clave()
+    {
+        var r = await Banca(s => s.GuardarConfiguracionAsync(Usuario, "app-123", ClavePem));
+
+        Assert.True(r.IsSuccess);
+        Assert.Equal(new ConfiguracionBanca(true, "app-123", "Mi Kash", "https://kash.test/cuentas/banco/retorno"), r.Value);
+        await using var scope = _sp.CreateAsyncScope();
+        var guardada = await scope.ServiceProvider.GetRequiredService<KashDbContext>().BancaConfiguraciones.SingleAsync();
+        Assert.DoesNotContain("PRIVATE KEY", guardada.ClavePrivadaCifrada);
+        Assert.Equal("app-123", _banco.UltimoKid);
+    }
+
+    [Theory]
+    [InlineData("no es una clave", false)]
+    [InlineData(null, true)] // clave válida pero Enable Banking la rechaza
+    public async Task Credenciales_invalidas_dan_400(string? pem, bool rechazaEnableBanking)
+    {
+        _banco.RechazarAplicacion = rechazaEnableBanking;
+
+        var r = await Banca(s => s.GuardarConfiguracionAsync(Usuario, "app-123", pem ?? ClavePem));
+
+        Assert.Equal("Banca.CredencialesNoValidas", r.Error.Code);
+        await using var scope = _sp.CreateAsyncScope();
+        Assert.False(await scope.ServiceProvider.GetRequiredService<KashDbContext>().BancaConfiguraciones.AnyAsync());
+    }
+
+    // ---------- Conexión ----------
+
+    [Fact]
+    public async Task Conectar_envia_state_y_la_url_de_retorno()
+    {
+        await Configurar(Usuario);
+
+        var r = await Banca(s => s.IniciarConexionAsync(Usuario, "mock aspsp", "es"));
+
+        Assert.Equal("https://banco.test/autorizar", r.Value.UrlAutorizacion);
+        Assert.Equal(("Mock ASPSP", "ES", "https://kash.test/cuentas/banco/retorno"), (_banco.Auth!.Banco, _banco.Auth.Pais, _banco.Auth.UrlRetorno));
+        Assert.Matches("^[0-9A-F]{48}$", _banco.Auth.State);
+        Assert.InRange(_banco.Auth.ValidaHasta, DateTimeOffset.UtcNow.AddDays(179), DateTimeOffset.UtcNow.AddDays(180)); // el máximo del banco
+    }
+
+    [Fact]
+    public async Task Completar_con_el_state_de_otro_usuario_da_400()
+    {
+        await Configurar(Usuario);
+        await Configurar(Otro);
+        await Banca(s => s.IniciarConexionAsync(Otro, "Mock ASPSP", "ES"));
+
+        var r = await Banca(s => s.CompletarConexionAsync(Usuario, "code", _banco.Auth!.State));
+
+        Assert.Equal("Banca.EstadoNoValido", r.Error.Code);
+    }
+
+    // ---------- Sincronización y bandeja ----------
+
+    [Fact]
+    public async Task Sincronizar_dos_veces_no_duplica_pendientes()
+    {
+        await ConectarYVincular();
+
+        await Banca(s => s.SincronizarTodasAsync());
+        await Banca(s => s.SincronizarTodasAsync());
+
+        var pendientes = (await Banca(s => s.GetPendientesAsync(Usuario))).Value;
+        Assert.Equal(2, pendientes.Count);
+        Assert.Equal(["COMPRA MERCADONA", "NOMINA EMPRESA"], pendientes.Select(p => p.Descripcion));
+        Assert.Equal(("gasto", 23.45m, "Mi cuenta", "Mock ASPSP"), (pendientes[0].Tipo, pendientes[0].Importe, pendientes[0].CuentaNombre, pendientes[0].Banco));
+    }
+
+    [Fact]
+    public async Task Un_pendiente_descartado_no_reaparece()
+    {
+        await ConectarYVincular();
+        var pendientes = (await Banca(s => s.GetPendientesAsync(Usuario))).Value;
+
+        Assert.Equal(1, (await Banca(s => s.DescartarPendientesAsync(Usuario, [Guid.Parse(pendientes[0].Id)]))).Value);
+        await Banca(s => s.SincronizarTodasAsync());
+
+        Assert.Equal(["NOMINA EMPRESA"], (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Select(p => p.Descripcion));
+    }
+
+    [Fact]
+    public async Task Confirmar_crea_los_movimientos_y_los_saca_de_la_bandeja()
+    {
+        await ConectarYVincular();
+        var pendientes = (await Banca(s => s.GetPendientesAsync(Usuario))).Value;
+
+        var r = await Banca(s => s.ConfirmarPendientesAsync(Usuario, pendientes.Select(Confirmar).ToList()));
+
+        Assert.Equal((1, 1, 0), (r.Value.GastosCreados, r.Value.IngresosCreados, r.Value.Fallidos));
+        Assert.Equal(["COMPRA MERCADONA", "NOMINA EMPRESA"], _creador.Creados.Select(c => c.Descripcion));
+        Assert.Empty((await Banca(s => s.GetPendientesAsync(Usuario))).Value);
+        await Banca(s => s.SincronizarTodasAsync());
+        Assert.Empty((await Banca(s => s.GetPendientesAsync(Usuario))).Value); // aceptados: tampoco vuelven
+    }
+
+    [Fact]
+    public async Task Sesion_caducada_en_Enable_Banking_deja_la_conexion_caducada()
+    {
+        await ConectarYVincular();
+        _banco.SesionCaducada = true;
+
+        await Banca(s => s.SincronizarTodasAsync());
+
+        Assert.Equal("caducada", (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single().Estado);
+    }
+
+    [Fact]
+    public async Task Un_usuario_no_puede_tocar_nada_de_otro()
+    {
+        var (conexionId, cuentaBancoId) = await ConectarYVincular();
+        var pendientes = (await Banca(s => s.GetPendientesAsync(Usuario))).Value;
+        await Configurar(Otro);
+
+        Assert.Empty((await Banca(s => s.GetConexionesAsync(Otro))).Value);
+        Assert.Empty((await Banca(s => s.GetPendientesAsync(Otro))).Value);
+        Assert.Equal("General.NotFound", (await Banca(s => s.VincularCuentaAsync(Otro, cuentaBancoId, null))).Error.Code);
+        Assert.Equal("General.NotFound", (await Banca(s => s.SincronizarAsync(Otro, conexionId))).Error.Code);
+        Assert.Equal("General.NotFound", (await Banca(s => s.BorrarConexionAsync(Otro, conexionId))).Error.Code);
+        Assert.Equal(2, (await Banca(s => s.ConfirmarPendientesAsync(Otro, pendientes.Select(Confirmar).ToList()))).Value.Fallidos);
+        Assert.Equal(0, (await Banca(s => s.DescartarPendientesAsync(Otro, pendientes.Select(p => Guid.Parse(p.Id)).ToList()))).Value);
+        Assert.Empty(_creador.Creados);
+        Assert.Equal(2, (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Count);
+    }
+
+    [Fact]
+    public async Task Vincular_con_la_cuenta_de_Kash_de_otro_usuario_da_404()
+    {
+        await Configurar(Usuario);
+        await Banca(s => s.IniciarConexionAsync(Usuario, "Mock ASPSP", "ES"));
+        var conexion = (await Banca(s => s.CompletarConexionAsync(Usuario, "code", _banco.Auth!.State))).Value;
+        var ajena = await CrearCuentaKash(Otro, "Ajena");
+
+        var r = await Banca(s => s.VincularCuentaAsync(Usuario, conexion.Cuentas[0].CuentaBancoId, ajena));
+
+        Assert.Equal("General.NotFound", r.Error.Code);
+    }
+
+    [Fact]
+    public void El_iban_se_enmascara()
+        => Assert.Equal("ES12 **** **** **** 7890", BancaService.EnmascararIban("ES12 2100 1234 5612 3456 7890"));
+
+    // ---------- Helpers ----------
+
+    private async Task<T> Banca<T>(Func<BancaService, Task<T>> accion)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        return await accion(scope.ServiceProvider.GetRequiredService<BancaService>());
+    }
+
+    private async Task Banca(Func<BancaService, Task> accion)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        await accion(scope.ServiceProvider.GetRequiredService<BancaService>());
+    }
+
+    private async Task Configurar(Guid usuario)
+        => Assert.True((await Banca(s => s.GuardarConfiguracionAsync(usuario, $"app-{usuario}", ClavePem))).IsSuccess);
+
+    /// <summary>Configura, conecta el Mock ASPSP, vincula su cuenta a una de Kash y sincroniza.</summary>
+    private async Task<(Guid ConexionId, Guid CuentaBancoId)> ConectarYVincular()
+    {
+        await Configurar(Usuario);
+        await Banca(s => s.IniciarConexionAsync(Usuario, "Mock ASPSP", "ES"));
+        var conexion = (await Banca(s => s.CompletarConexionAsync(Usuario, "code", _banco.Auth!.State))).Value;
+        Assert.Equal(("activa", "ES12 **** **** **** 7890", 1523.40m), (conexion.Estado, conexion.Cuentas[0].IbanEnmascarado, conexion.Cuentas[0].SaldoBanco));
+
+        var cuentaBancoId = conexion.Cuentas[0].CuentaBancoId;
+        Assert.True((await Banca(s => s.VincularCuentaAsync(Usuario, cuentaBancoId, CrearCuentaKash(Usuario, "Mi cuenta").Result))).IsSuccess);
+        await Banca(s => s.SincronizarTodasAsync());
+        return (conexion.Id, cuentaBancoId);
+    }
+
+    private async Task<Guid> CrearCuentaKash(Guid usuario, string nombre)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        var cuenta = Cuenta.Create(Nombre.CreateFromDatabase(nombre), Cantidad.CreateFromDatabase(1500), UsuarioId.CreateFromDatabase(usuario));
+        db.Add(cuenta);
+        await db.SaveChangesAsync();
+        return cuenta.Id.Value;
+    }
+
+    private static MovimientoBancoConfirmar Confirmar(MovimientoBancoPendiente p) => new(
+        Guid.Parse(p.Id), p.Fecha, p.Descripcion, p.Importe, p.Tipo, p.CuentaNombre, p.CategoriaNombre, p.ConceptoNombre, p.FormaPagoNombre, p.ProveedorNombre);
+
+    private sealed record LlamadaAuth(string Banco, string Pais, DateTimeOffset ValidaHasta, string UrlRetorno, string State);
+
+    /// <summary>Enable Banking simulado: un banco (Mock ASPSP, 180 días), una cuenta y dos movimientos.</summary>
+    private sealed class EnableBankingFalso : IEnableBankingClient
+    {
+        public bool RechazarAplicacion { get; set; }
+        public bool SesionCaducada { get; set; }
+        public string? UltimoKid { get; private set; }
+        public LlamadaAuth? Auth { get; private set; }
+
+        public Task<string> GetNombreAplicacionAsync(EnableBankingCredenciales c, CancellationToken ct = default)
+        {
+            UltimoKid = c.ApplicationId;
+            return RechazarAplicacion
+                ? throw new EnableBankingException(401, "UNAUTHORIZED_ACCESS", "Invalid JWT")
+                : Task.FromResult("Mi Kash");
+        }
+
+        public Task<IReadOnlyList<AspspInfo>> GetBancosAsync(EnableBankingCredenciales c, string pais, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<AspspInfo>>([new AspspInfo("Mock ASPSP", "ES", null, 180 * 86400L)]);
+
+        public Task<string> IniciarAutorizacionAsync(EnableBankingCredenciales c, string banco, string pais, DateTimeOffset validaHasta, string urlRetorno, string state, CancellationToken ct = default)
+        {
+            Auth = new LlamadaAuth(banco, pais, validaHasta, urlRetorno, state);
+            return Task.FromResult("https://banco.test/autorizar");
+        }
+
+        public Task<SesionBanco> CrearSesionAsync(EnableBankingCredenciales c, string code, CancellationToken ct = default)
+            => Task.FromResult(new SesionBanco("sesion-1", DateTimeOffset.UtcNow.AddDays(180), "Mock ASPSP", "ES",
+                [new CuentaSesion("uid-1", "Cuenta Nómina", "ES1221001234561234567890", "EUR")]));
+
+        public Task CerrarSesionAsync(EnableBankingCredenciales c, string sessionId, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<SaldoBanco?> GetSaldoAsync(EnableBankingCredenciales c, string cuentaUid, CancellationToken ct = default)
+            => SesionCaducada
+                ? throw new EnableBankingException(401, "EXPIRED_SESSION", "Session expired")
+                : Task.FromResult<SaldoBanco?>(new SaldoBanco(1523.40m, DateTimeOffset.UtcNow));
+
+        public Task<IReadOnlyList<TransaccionBanco>> GetMovimientosAsync(EnableBankingCredenciales c, string cuentaUid, DateOnly desde, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<TransaccionBanco>>(
+            [
+                new("tx-1", DateTime.Today, -23.45m, "COMPRA MERCADONA"),
+                new("tx-2", DateTime.Today.AddDays(-1), 1500m, "NOMINA EMPRESA"),
+            ]);
+    }
+
+    private sealed class CreadorFalso : IMovimientoBulkCreator
+    {
+        public List<MovimientoACrear> Creados { get; } = [];
+
+        public Task<BulkCreateResult> CrearAsync(Guid usuarioId, IReadOnlyList<MovimientoACrear> movimientos, CancellationToken cancellationToken = default)
+        {
+            Creados.AddRange(movimientos);
+            var gastos = movimientos.Count(m => m.EsGasto);
+            return Task.FromResult(new BulkCreateResult(gastos, movimientos.Count - gastos, 0, [],
+                movimientos.Where(m => m.EsGasto).Select(_ => Guid.NewGuid()).ToList(),
+                movimientos.Where(m => !m.EsGasto).Select(_ => Guid.NewGuid()).ToList()));
+        }
+    }
+
+    private sealed class SinDuplicados : IMovimientoDuplicadoChecker
+    {
+        public Task<bool> ExisteGastoAsync(Guid u, DateTime f, decimal i, string? d, string? c, CancellationToken ct = default) => Task.FromResult(false);
+        public Task<bool> ExisteIngresoAsync(Guid u, DateTime f, decimal i, string? d, string? c, CancellationToken ct = default) => Task.FromResult(false);
+        public Task<HashSet<string>> CargarClavesExistentesAsync(Guid u, string? c, DateTime desde, DateTime hasta, CancellationToken ct = default) => Task.FromResult(new HashSet<string>());
+    }
+
+    private sealed class SinReglas : IReglaCategorizacionReadRepository
+    {
+        public Task<IEnumerable<ReglaCategorizacionDto>> GetActivasOrdenadasAsync(Guid usuarioId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Enumerable.Empty<ReglaCategorizacionDto>());
+    }
+
+    private sealed class UsuarioFijo(Guid id) : IUserContext
+    {
+        public Guid? UserId => id;
+    }
+}

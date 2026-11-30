@@ -26,6 +26,7 @@ namespace Kash.Infrastructure.Persistence.Data.IngresosProgramados
                 {
                     "ip.id as Id",
                     "ip.importe as Importe",
+                    "ip.interes_anual as InteresAnual",
                     "ip.fecha_ejecucion as FechaEjecucion",
                     "ip.descripcion as Descripcion",
                     "ip.frecuencia as Frecuencia",
@@ -124,6 +125,7 @@ LIMIT 1";
 SELECT 
     ip.id as Id,
     ip.importe as Importe,
+    ip.interes_anual as InteresAnual,
     ip.fecha_ejecucion as FechaEjecucion,
     ip.descripcion as Descripcion,
     ip.frecuencia as Frecuencia,

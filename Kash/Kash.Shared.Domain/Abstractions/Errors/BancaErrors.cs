@@ -1,0 +1,37 @@
+using SergioIzq.Domain.Kernel.Abstractions.Enums;
+using SergioIzq.Domain.Kernel.Abstractions.Results;
+
+namespace Kash.Domain.Errors;
+
+public static class BancaErrors
+{
+    public static Error CredencialesNoValidas(string motivo) => new(
+        "Banca.CredencialesNoValidas", "Credenciales no válidas", motivo, ErrorType.Validation);
+
+    public static readonly Error NoConfigurada = new(
+        "Banca.NoConfigurada", "Banca sin configurar",
+        "Primero sube el Application ID y la clave privada de tu aplicación de Enable Banking.", ErrorType.Validation);
+
+    public static readonly Error EstadoNoValido = new(
+        "Banca.EstadoNoValido", "Autorización no válida",
+        "La autorización del banco no es válida o ha caducado. Vuelve a conectar el banco.", ErrorType.Validation);
+
+    public static readonly Error BancoNoDisponible = new(
+        "Banca.BancoNoDisponible", "Banco no disponible", "Ese banco no está disponible en Enable Banking.", ErrorType.Validation);
+
+    /// <summary>El controlador lo devuelve como 429 (el kernel no mapea TooManyRequests).</summary>
+    public static readonly Error SincronizacionReciente = new(
+        "Banca.SincronizacionReciente", "Sincronización reciente",
+        "Esta conexión se ha sincronizado hace menos de 15 minutos.", ErrorType.TooManyRequests);
+
+    public static readonly Error ConexionCaducada = new(
+        "Banca.ConexionCaducada", "Conexión caducada",
+        "El consentimiento con el banco ha caducado. Vuelve a conectar el banco.", ErrorType.Validation);
+
+    /// <summary>El controlador lo devuelve como 502: el fallo es del banco o de Enable Banking, no de Kash.</summary>
+    public static Error ErrorBanco(string motivo) => new(
+        "Banca.ErrorBanco", "Error del banco", motivo, ErrorType.Failure);
+
+    public static readonly Error NoEncontrado = new(
+        "General.NotFound", "No encontrado", "No existe o no es tuyo.", ErrorType.NotFound);
+}

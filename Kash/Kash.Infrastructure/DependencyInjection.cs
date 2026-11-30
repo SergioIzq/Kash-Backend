@@ -6,7 +6,10 @@ using SergioIzq.AspNetCore.Kernel.DependencyInjection;
 using SergioIzq.Infrastructure.Kernel.DependencyInjection;
 using SergioIzq.Infrastructure.Kernel.Persistence;
 using SergioIzq.Infrastructure.Kernel.Persistence.Interceptors;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -108,9 +111,21 @@ namespace Kash.Infrastructure
             services.Scan(scan => scan
               .FromAssemblies(Assembly.GetExecutingAssembly())
             .AddClasses(classes => classes.InNamespaces("Kash.Infrastructure.Services")
-             .Where(c => !typeof(BackgroundService).IsAssignableFrom(c)))
+             .Where(c => !c.IsNested && !typeof(BackgroundService).IsAssignableFrom(c)))
           .AsImplementedInterfaces()
                      .WithScopedLifetime());
+
+            // Conexión bancaria (Enable Banking): cliente HTTP y cifrado de las claves privadas de cada usuario.
+            // El anillo de claves de Data Protection va a la BD para sobrevivir a los despliegues de Docker.
+            services.AddHttpClient<ApplicationInterface.IEnableBankingClient, Banca.EnableBankingClient>(c =>
+            {
+                c.BaseAddress = new Uri(Banca.EnableBankingClient.BaseUrl);
+                c.Timeout = TimeSpan.FromSeconds(60);
+            });
+            services.AddDataProtection().SetApplicationName("Kash");
+            services.AddSingleton<IConfigureOptions<KeyManagementOptions>>(sp =>
+                new ConfigureOptions<KeyManagementOptions>(o =>
+                    o.XmlRepository = new Banca.DataProtectionKeyRepository(sp.GetRequiredService<IServiceScopeFactory>())));
 
             // HttpClient para resolución ISIN → Ticker (Yahoo Finance)
             services.AddHttpClient("YahooFinance", c =>

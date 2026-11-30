@@ -27,6 +27,11 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
                importe => importe.Valor,
               value => Cantidad.CreateFromDatabase(value));
 
+            builder.Property(e => e.InteresAnual)
+                .HasColumnName("interes_anual")
+                .HasColumnType("decimal(5,2)")
+                .IsRequired(false);
+
             builder.Property(e => e.Descripcion)
                 .HasColumnName("descripcion")
                 .HasColumnType("varchar")
