@@ -1,3 +1,4 @@
+using Kash.Domain.Errors;
 using System.Security.Cryptography;
 using Hangfire;
 using Kash.Application.Features.Banca;
@@ -249,6 +250,46 @@ public sealed class BancaTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Limite_diario_del_banco_bloquea_la_conexion_hasta_manana_sin_volver_a_llamar()
+    {
+        var (conexionId, _) = await ConectarYVincular();
+        await PermitirSincronizarYa(conexionId);
+        _banco.LimiteExcedido = true;
+
+        Assert.True((await Banca(s => s.SincronizarAsync(Usuario, conexionId))).IsSuccess);
+        await Banca(s => s.EjecutarSincronizacionEnSegundoPlanoAsync(Usuario, conexionId));
+        var estado = (await Banca(s => s.GetSincronizacionAsync(Usuario, conexionId))).Value;
+
+        Assert.Equal("fallida", estado.Estado);
+        Assert.Equal(BancaErrors.LimiteBancoAlcanzado.Message, estado.Error);
+        Assert.Equal(DateTime.UtcNow.Date.AddDays(1), estado.BloqueadaHasta);
+
+        var lecturas = _banco.Lecturas;
+        await PermitirSincronizarYa(conexionId, mantenerBloqueo: true);
+        var reintento = await Banca(s => s.SincronizarAsync(Usuario, conexionId));
+        await Banca(s => s.SincronizarTodasAsync());
+
+        Assert.Equal("Banca.LimiteBancoAlcanzado", reintento.Error.Code);
+        Assert.Equal(lecturas, _banco.Lecturas);
+    }
+
+    [Fact]
+    public async Task Sincronizar_de_nuevo_antes_de_6_horas_da_429()
+    {
+        var (conexionId, _) = await ConectarYVincular();
+        await using (var scope = _sp.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<KashDbContext>().BancaConexiones.Where(c => c.Id == conexionId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.UltimaSincronizacion, DateTime.UtcNow.AddHours(-5)));
+        }
+
+        Assert.Equal("Banca.SincronizacionReciente", (await Banca(s => s.SincronizarAsync(Usuario, conexionId))).Error.Code);
+
+        await PermitirSincronizarYa(conexionId);
+        Assert.True((await Banca(s => s.SincronizarAsync(Usuario, conexionId))).IsSuccess);
+    }
+
+    [Fact]
     public async Task Un_usuario_no_puede_tocar_nada_de_otro()
     {
         var (conexionId, cuentaBancoId) = await ConectarYVincular();
@@ -308,12 +349,28 @@ public sealed class BancaTests : IAsyncLifetime
         var conexionInicial = (await Banca(s => s.CompletarConexionAsync(Usuario, "code", _banco.Auth!.State))).Value;
         await Banca(s => s.EjecutarSincronizacionEnSegundoPlanoAsync(Usuario, conexionInicial.Id));
         var conexion = (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single();
-        Assert.Equal(("activa", "ES12 **** **** **** 7890", 1523.40m), (conexion.Estado, conexion.Cuentas[0].IbanEnmascarado, conexion.Cuentas[0].SaldoBanco));
+        // Sin cuentas vinculadas no se gasta ningún acceso del banco.
+        Assert.Equal(("activa", "ES12 **** **** **** 7890", (decimal?)null), (conexion.Estado, conexion.Cuentas[0].IbanEnmascarado, conexion.Cuentas[0].SaldoBanco));
+        Assert.Equal(0, _banco.Lecturas);
+        Assert.Null(conexion.UltimaSincronizacion);
 
         var cuentaBancoId = conexion.Cuentas[0].CuentaBancoId;
         Assert.True((await Banca(s => s.VincularCuentaAsync(Usuario, cuentaBancoId, CrearCuentaKash(Usuario, "Mi cuenta").Result))).IsSuccess);
         await Banca(s => s.SincronizarTodasAsync());
+        Assert.Equal(1523.40m, (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single().Cuentas[0].SaldoBanco);
         return (conexion.Id, cuentaBancoId);
+    }
+
+    /// <summary>Simula que la última sincronización fue hace más de 6 horas (y, salvo que se pida, quita el bloqueo).</summary>
+    private async Task PermitirSincronizarYa(Guid conexionId, bool mantenerBloqueo = false)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        await db.BancaConexiones.Where(c => c.Id == conexionId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.UltimaSincronizacion, DateTime.UtcNow.AddHours(-7)));
+        if (!mantenerBloqueo)
+            await db.BancaConexiones.Where(c => c.Id == conexionId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.SincronizacionBloqueadaHasta, (DateTime?)null));
     }
 
     private async Task<Guid> CrearCuentaKash(Guid usuario, string nombre)
@@ -379,17 +436,31 @@ public sealed class BancaTests : IAsyncLifetime
 
         public Task CerrarSesionAsync(EnableBankingCredenciales c, string sessionId, CancellationToken ct = default) => Task.CompletedTask;
 
+        public bool LimiteExcedido { get; set; }
+        /// <summary>Llamadas de lectura (saldo + movimientos) que gastan accesos del límite diario del banco.</summary>
+        public int Lecturas { get; private set; }
+
         public Task<SaldoBanco?> GetSaldoAsync(EnableBankingCredenciales c, string cuentaUid, CancellationToken ct = default)
-            => SesionCaducada
+        {
+            Lecturas++;
+            if (LimiteExcedido)
+                throw new EnableBankingException(429, "ASPSP_RATE_LIMIT_EXCEEDED", "[HUB046] Allowed number of accesses exceeded for consent.");
+            return SesionCaducada
                 ? throw new EnableBankingException(401, "EXPIRED_SESSION", "Session expired")
                 : Task.FromResult<SaldoBanco?>(new SaldoBanco(1523.40m, DateTimeOffset.UtcNow));
+        }
 
         public Task<IReadOnlyList<TransaccionBanco>> GetMovimientosAsync(EnableBankingCredenciales c, string cuentaUid, DateOnly desde, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<TransaccionBanco>>(
+        {
+            Lecturas++;
+            if (LimiteExcedido)
+                throw new EnableBankingException(429, "ASPSP_RATE_LIMIT_EXCEEDED", "[HUB046] Allowed number of accesses exceeded for consent.");
+            return Task.FromResult<IReadOnlyList<TransaccionBanco>>(
             [
                 new("tx-1", DateTime.Today, -23.45m, "COMPRA MERCADONA"),
                 new("tx-2", DateTime.Today.AddDays(-1), 1500m, "NOMINA EMPRESA"),
             ]);
+        }
     }
 
     private sealed class CreadorFalso : IMovimientoBulkCreator

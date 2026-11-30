@@ -22,7 +22,13 @@ public static class BancaErrors
     /// <summary>El controlador lo devuelve como 429 (el kernel no mapea TooManyRequests).</summary>
     public static readonly Error SincronizacionReciente = new(
         "Banca.SincronizacionReciente", "Sincronización reciente",
-        "Esta conexión se ha sincronizado hace menos de 15 minutos.", ErrorType.TooManyRequests);
+        "Esta conexión se ha sincronizado hace menos de 6 horas. Tu banco solo permite unas pocas lecturas al día.",
+        ErrorType.TooManyRequests);
+
+    /// <summary>El banco agotó su límite diario de accesos. El controlador lo devuelve como 429.</summary>
+    public static readonly Error LimiteBancoAlcanzado = new(
+        "Banca.LimiteBancoAlcanzado", "Límite del banco alcanzado",
+        "Tu banco ha alcanzado el límite diario de consultas. Podrás volver a sincronizar mañana.", ErrorType.TooManyRequests);
 
     public static readonly Error SincronizacionNoDisponible = new(
         "Banca.SincronizacionNoDisponible", "Sincronización no disponible",
