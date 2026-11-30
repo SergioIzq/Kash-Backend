@@ -102,7 +102,7 @@ public sealed class BancaService : IBancaService
             return Result.Failure<ConfiguracionBanca>(BancaErrors.ErrorBanco("No se pudo contactar con Enable Banking."));
         }
 
-        var config = await _db.BancaConfiguraciones.FirstOrDefaultAsync(c => c.UsuarioId == usuarioId, ct);
+        var config = await _db.BancaConfiguraciones.AsTracking().FirstOrDefaultAsync(c => c.UsuarioId == usuarioId, ct);
         if (config is null)
         {
             config = new BancaConfiguracionRecord { UsuarioId = usuarioId };
@@ -341,7 +341,8 @@ public sealed class BancaService : IBancaService
 
         try
         {
-            var conexion = await _db.BancaConexiones.Include(c => c.Cuentas)
+            // AsTracking: fuera de Development el contexto es NoTracking por defecto y SaveChanges no guardaría nada.
+            var conexion = await _db.BancaConexiones.AsTracking().Include(c => c.Cuentas)
                 .FirstOrDefaultAsync(c => c.Id == conexionId && c.UsuarioId == usuarioId, workerCt);
             if (conexion is null) return;
 
@@ -405,7 +406,7 @@ public sealed class BancaService : IBancaService
 
     public async Task<Result> VincularCuentaAsync(Guid usuarioId, Guid cuentaBancoId, Guid? cuentaKashId, CancellationToken ct = default)
     {
-        var cuenta = await _db.BancaCuentas.FirstOrDefaultAsync(c => c.Id == cuentaBancoId && c.UsuarioId == usuarioId, ct);
+        var cuenta = await _db.BancaCuentas.AsTracking().FirstOrDefaultAsync(c => c.Id == cuentaBancoId && c.UsuarioId == usuarioId, ct);
         if (cuenta is null) return Result.Failure(BancaErrors.NoEncontrado);
 
         if (cuentaKashId is { } id)
@@ -426,7 +427,7 @@ public sealed class BancaService : IBancaService
     public async Task SincronizarTodasAsync(CancellationToken ct = default)
     {
         var ahora = DateTime.UtcNow;
-        var conexiones = await _db.BancaConexiones.Include(c => c.Cuentas)
+        var conexiones = await _db.BancaConexiones.AsTracking().Include(c => c.Cuentas)
             .Where(c => !c.Caducada && c.ValidaHasta > ahora).ToListAsync(ct);
 
         foreach (var porUsuario in conexiones.GroupBy(c => c.UsuarioId))
@@ -568,7 +569,7 @@ public sealed class BancaService : IBancaService
         Guid usuarioId, IReadOnlyList<MovimientoBancoConfirmar> items, CancellationToken ct = default)
     {
         var ids = items.Select(i => i.Id).ToList();
-        var pendientes = await _db.BancaMovimientos
+        var pendientes = await _db.BancaMovimientos.AsTracking()
             .Where(m => m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && ids.Contains(m.Id))
             .ToDictionaryAsync(m => m.Id, ct);
 
