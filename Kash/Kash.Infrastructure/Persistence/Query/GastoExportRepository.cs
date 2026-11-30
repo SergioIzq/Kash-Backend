@@ -25,7 +25,7 @@ public sealed class GastoExportRepository : ApplicationInterface.IGastoExportRep
     {
         using var connection = _dbConnectionFactory.CreateConnection();
 
-        var where = new List<string> { "g.id_usuario = @UsuarioId" };
+        var where = new List<string> { "g.id_usuario = @UsuarioId", "g.deleted_at IS NULL" };
         var parametros = new DynamicParameters();
         parametros.Add("UsuarioId", usuarioId);
 

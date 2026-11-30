@@ -18,7 +18,8 @@ namespace Kash.Infrastructure.Persistence.Data.Gastos
         protected override ReadRepositoryConfiguration ConfigureRepository()
         {
             return ReadRepositoryConfiguration.WithJoins(
-                tableName: "gastos",
+                // Tabla derivada: el kernel no admite un WHERE base y así todas sus consultas excluyen los eliminados.
+                tableName: "(SELECT * FROM gastos WHERE deleted_at IS NULL)",
                 tableAlias: "g",
                 selectColumns: new List<string>
                 {

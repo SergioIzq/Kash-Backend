@@ -29,7 +29,7 @@ public sealed class MovimientoExtraRepository : ApplicationInterface.IMovimiento
     public async Task<IReadOnlyList<MovimientoExtraDto>> GetByUsuarioAsync(Guid usuarioId, string tipo, CancellationToken cancellationToken = default)
     {
         using var connection = _dbConnectionFactory.CreateConnection();
-        var sql = $"SELECT {Columnas} FROM movimientos_extra e WHERE e.id_usuario = @UsuarioId AND e.tipo = @Tipo";
+        var sql = $"SELECT {Columnas} FROM movimientos_extra e WHERE e.id_usuario = @UsuarioId AND e.tipo = @Tipo AND e.id_movimiento NOT IN (SELECT id FROM {TablaDe(tipo)} WHERE deleted_at IS NOT NULL)";
         var filas = await connection.QueryAsync<MovimientoExtraDto>(
             new CommandDefinition(sql, new { UsuarioId = usuarioId, Tipo = tipo }, cancellationToken: cancellationToken));
         return filas.ToList();
@@ -52,7 +52,7 @@ public sealed class MovimientoExtraRepository : ApplicationInterface.IMovimiento
             INSERT INTO movimientos_extra (id_movimiento, tipo, id_usuario, etiquetas, id_persona, importe_persona, liquidado, fecha_actualizacion)
             SELECT m.id, @Tipo, m.id_usuario, @Etiquetas, @PersonaId, @ImportePersona, 0, UTC_TIMESTAMP()
             FROM {TablaDe(tipo)} m
-            WHERE m.id = @MovimientoId AND m.id_usuario = @UsuarioId
+            WHERE m.id = @MovimientoId AND m.id_usuario = @UsuarioId AND m.deleted_at IS NULL
             ON DUPLICATE KEY UPDATE
                 etiquetas = VALUES(etiquetas),
                 liquidado = IF(movimientos_extra.id_ingreso_reembolso IS NOT NULL, movimientos_extra.liquidado, IF(movimientos_extra.id_persona <=> VALUES(id_persona) AND movimientos_extra.importe_persona <=> VALUES(importe_persona), movimientos_extra.liquidado, 0)),
@@ -80,7 +80,7 @@ public sealed class MovimientoExtraRepository : ApplicationInterface.IMovimiento
             INSERT INTO movimientos_extra (id_movimiento, tipo, id_usuario, adjunto_url, liquidado, fecha_actualizacion)
             SELECT m.id, @Tipo, m.id_usuario, @AdjuntoUrl, 0, UTC_TIMESTAMP()
             FROM {TablaDe(tipo)} m
-            WHERE m.id = @MovimientoId AND m.id_usuario = @UsuarioId
+            WHERE m.id = @MovimientoId AND m.id_usuario = @UsuarioId AND m.deleted_at IS NULL
             ON DUPLICATE KEY UPDATE adjunto_url = VALUES(adjunto_url), fecha_actualizacion = UTC_TIMESTAMP()";
 
         var afectadas = await connection.ExecuteAsync(new CommandDefinition(sql, new
@@ -103,7 +103,7 @@ public sealed class MovimientoExtraRepository : ApplicationInterface.IMovimiento
                 SUM(e.importe_persona) AS Pendiente,
                 COUNT(*) AS NumeroGastos
             FROM movimientos_extra e
-            INNER JOIN gastos g ON g.id = e.id_movimiento AND g.id_usuario = e.id_usuario
+            INNER JOIN gastos g ON g.id = e.id_movimiento AND g.id_usuario = e.id_usuario AND g.deleted_at IS NULL
             LEFT JOIN personas p ON p.id = e.id_persona
             WHERE e.id_usuario = @UsuarioId
               AND e.tipo = 'gasto'
@@ -132,7 +132,7 @@ public sealed class MovimientoExtraRepository : ApplicationInterface.IMovimiento
                 g.id_cuenta AS CuentaId,
                 g.id_forma_pago AS FormaPagoId
             FROM movimientos_extra e
-            INNER JOIN gastos g ON g.id = e.id_movimiento AND g.id_usuario = e.id_usuario
+            INNER JOIN gastos g ON g.id = e.id_movimiento AND g.id_usuario = e.id_usuario AND g.deleted_at IS NULL
             WHERE e.id_usuario = @UsuarioId
               AND e.tipo = 'gasto'
               AND e.id_persona = @PersonaId
@@ -223,7 +223,7 @@ public sealed class MovimientoExtraRepository : ApplicationInterface.IMovimiento
         const string sql = @"
             SELECT e.etiquetas AS Etiquetas, g.importe AS Importe
             FROM movimientos_extra e
-            INNER JOIN gastos g ON g.id = e.id_movimiento AND g.id_usuario = e.id_usuario
+            INNER JOIN gastos g ON g.id = e.id_movimiento AND g.id_usuario = e.id_usuario AND g.deleted_at IS NULL
             WHERE e.id_usuario = @UsuarioId AND e.tipo = 'gasto' AND e.etiquetas IS NOT NULL AND e.etiquetas <> ''";
         var filas = await connection.QueryAsync<EtiquetaGastoFila>(
             new CommandDefinition(sql, new { UsuarioId = usuarioId }, cancellationToken: cancellationToken));

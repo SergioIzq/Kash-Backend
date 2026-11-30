@@ -38,7 +38,7 @@ public sealed class MovimientoDuplicadoChecker : IMovimientoDuplicadoChecker
                 SELECT COUNT(1)
                 FROM {tabla} {alias}
                 LEFT JOIN cuentas cta ON {alias}.id_cuenta = cta.id
-                WHERE {alias}.id_usuario = @UsuarioId
+                WHERE {alias}.deleted_at IS NULL AND {alias}.id_usuario = @UsuarioId
                   AND DATE({alias}.fecha) = @Fecha
                   AND ABS({alias}.importe - @Importe) < 0.005
                   AND (@Descripcion IS NULL OR {alias}.descripcion = @Descripcion)
@@ -70,14 +70,14 @@ public sealed class MovimientoDuplicadoChecker : IMovimientoDuplicadoChecker
             SELECT 'Gasto' AS Tipo, DATE(g.fecha) AS Fecha, g.importe AS Importe, g.descripcion AS Descripcion
             FROM gastos g
             LEFT JOIN cuentas cta ON g.id_cuenta = cta.id
-            WHERE g.id_usuario = @UsuarioId
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId
               AND DATE(g.fecha) BETWEEN @Desde AND @Hasta
               AND (@CuentaNombre IS NULL OR cta.nombre = @CuentaNombre)
             UNION ALL
             SELECT 'Ingreso' AS Tipo, DATE(i.fecha) AS Fecha, i.importe AS Importe, i.descripcion AS Descripcion
             FROM ingresos i
             LEFT JOIN cuentas cta ON i.id_cuenta = cta.id
-            WHERE i.id_usuario = @UsuarioId
+            WHERE i.deleted_at IS NULL AND i.id_usuario = @UsuarioId
               AND DATE(i.fecha) BETWEEN @Desde AND @Hasta
               AND (@CuentaNombre IS NULL OR cta.nombre = @CuentaNombre)";
 

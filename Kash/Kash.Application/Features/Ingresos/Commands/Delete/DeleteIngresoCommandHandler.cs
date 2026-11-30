@@ -33,7 +33,8 @@ public sealed class DeleteIngresoCommandHandler
         // 1. Cargar la entidad real desde la base de datos
         var ingreso = await _writeRepository.GetByIdAsync(id, cancellationToken);
 
-        if (ingreso == null)
+        // Mismo 404 si no existe o es de otro usuario: no se revela cuál.
+        if (ingreso == null || ingreso.UsuarioId.Value != _userContext.UserId)
         {
             return null;
         }

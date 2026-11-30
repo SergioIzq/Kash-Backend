@@ -25,7 +25,7 @@ public sealed class IngresoPeriodoRepository : ApplicationInterface.IIngresoPeri
     {
         using var connection = _dbConnectionFactory.CreateConnection();
 
-        const string whereClause = "i.id_usuario = @UsuarioId AND i.fecha BETWEEN @FechaInicio AND @FechaFin";
+        const string whereClause = "i.deleted_at IS NULL AND i.id_usuario = @UsuarioId AND i.fecha BETWEEN @FechaInicio AND @FechaFin";
 
         var parametros = new DynamicParameters();
         parametros.Add("UsuarioId", usuarioId);

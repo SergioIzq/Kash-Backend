@@ -7,6 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Kash.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Reporting\Assets\kash-logo.png" />
   </ItemGroup>
 
@@ -20,6 +24,7 @@
   <ItemGroup>
     <!-- Dapper, Hangfire.Core, MailKit/MimeKit, Scrutor y System.IdentityModel.Tokens.Jwt
          llegan ahora transitivamente desde los paquetes SergioIzq.*.Kernel -->
+    <PackageReference Include="Azure.AI.DocumentIntelligence" Version="1.0.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.17" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.17">
       <PrivateAssets>all</PrivateAssets>

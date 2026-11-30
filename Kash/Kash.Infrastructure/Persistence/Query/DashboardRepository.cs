@@ -74,7 +74,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             INNER JOIN cuentas cta ON i.id_cuenta = cta.id
             INNER JOIN conceptos con ON i.id_concepto = con.id
             INNER JOIN categorias cat ON con.id_categoria = cat.id
-            WHERE i.id_usuario = @UsuarioId 
+            WHERE i.deleted_at IS NULL AND i.id_usuario = @UsuarioId 
             AND i.fecha >= @FechaInicioActual 
             AND i.fecha <= @FechaFinActual
             {filtroCuenta}
@@ -86,7 +86,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             INNER JOIN cuentas cta ON g.id_cuenta = cta.id
             INNER JOIN conceptos con ON g.id_concepto = con.id
             INNER JOIN categorias cat ON con.id_categoria = cat.id
-            WHERE g.id_usuario = @UsuarioId 
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId 
             AND g.fecha >= @FechaInicioActual 
             AND g.fecha <= @FechaFinActual
             {filtroCuenta}
@@ -98,7 +98,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             INNER JOIN cuentas cta ON i.id_cuenta = cta.id
             INNER JOIN conceptos con ON i.id_concepto = con.id
             INNER JOIN categorias cat ON con.id_categoria = cat.id
-            WHERE i.id_usuario = @UsuarioId 
+            WHERE i.deleted_at IS NULL AND i.id_usuario = @UsuarioId 
             AND i.fecha >= @FechaInicioAnterior 
             AND i.fecha <= @FechaFinAnterior
             {filtroCuenta}
@@ -110,7 +110,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             INNER JOIN cuentas cta ON g.id_cuenta = cta.id
             INNER JOIN conceptos con ON g.id_concepto = con.id
             INNER JOIN categorias cat ON con.id_categoria = cat.id
-            WHERE g.id_usuario = @UsuarioId 
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId 
             AND g.fecha >= @FechaInicioAnterior 
             AND g.fecha <= @FechaFinAnterior
             {filtroCuenta}
@@ -313,7 +313,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             INNER JOIN conceptos con ON g.id_concepto = con.id
             INNER JOIN categorias cat ON con.id_categoria = cat.id
             INNER JOIN cuentas cta ON g.id_cuenta = cta.id
-            WHERE g.id_usuario = @UsuarioId 
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId 
             AND g.fecha >= @FechaInicio 
             AND g.fecha <= @FechaFin
             {filtroCuenta}
@@ -355,7 +355,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
                 INNER JOIN conceptos con ON i.id_concepto = con.id
                 INNER JOIN categorias cat ON con.id_categoria = cat.id
                 INNER JOIN cuentas cta ON i.id_cuenta = cta.id
-                WHERE i.id_usuario = @UsuarioId
+                WHERE i.deleted_at IS NULL AND i.id_usuario = @UsuarioId
                 {filtroCuenta}
                 {filtroCategoria}
                 ORDER BY i.fecha DESC
@@ -375,7 +375,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
                 INNER JOIN conceptos con ON g.id_concepto = con.id
                 INNER JOIN categorias cat ON con.id_categoria = cat.id
                 INNER JOIN cuentas cta ON g.id_cuenta = cta.id
-                WHERE g.id_usuario = @UsuarioId
+                WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId
                 {filtroCuenta}
                 {filtroCategoria}
                 ORDER BY g.fecha DESC
@@ -418,7 +418,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
                 INNER JOIN cuentas cta ON i.id_cuenta = cta.id
                 INNER JOIN conceptos con ON i.id_concepto = con.id
                 INNER JOIN categorias cat ON con.id_categoria = cat.id
-                WHERE i.id_usuario = @UsuarioId
+                WHERE i.deleted_at IS NULL AND i.id_usuario = @UsuarioId
                 AND i.fecha >= @FechaInicio
                 {filtroCuenta}
                 {filtroCategoria}
@@ -435,7 +435,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
                 INNER JOIN cuentas cta ON g.id_cuenta = cta.id
                 INNER JOIN conceptos con ON g.id_concepto = con.id
                 INNER JOIN categorias cat ON con.id_categoria = cat.id
-                WHERE g.id_usuario = @UsuarioId
+                WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId
                 AND g.fecha >= @FechaInicio
                 {filtroCuenta}
                 {filtroCategoria}
@@ -607,7 +607,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
         INNER JOIN cuentas cta ON g.id_cuenta = cta.id
         INNER JOIN conceptos con ON g.id_concepto = con.id
         INNER JOIN categorias cat ON con.id_categoria = cat.id
-        WHERE g.id_usuario = @UsuarioId
+        WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId
         {filtroCuenta}
         {filtroCategoria}
         GROUP BY YEAR(g.fecha)

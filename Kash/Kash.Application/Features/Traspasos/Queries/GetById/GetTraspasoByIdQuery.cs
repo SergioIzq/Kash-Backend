@@ -7,4 +7,6 @@ namespace Kash.Application.Features.Traspasos.Queries;
 
 public sealed record GetTraspasoByIdQuery(Guid Id) : AbsGetByIdQuery<Traspaso, TraspasoId, TraspasoDto>(Id)
 {
+    public Guid UsuarioId { get; init; }
+
 }

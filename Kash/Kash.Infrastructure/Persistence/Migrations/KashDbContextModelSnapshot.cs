@@ -242,6 +242,10 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("binary(16)")
                         .HasColumnName("id_cuenta");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("deleted_at");
+
                     b.Property<string>("Descripcion")
                         .HasMaxLength(200)
                         .HasColumnType("varchar")
@@ -390,6 +394,10 @@ namespace Kash.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CuentaId")
                         .HasColumnType("binary(16)")
                         .HasColumnName("id_cuenta");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("deleted_at");
 
                     b.Property<string>("Descripcion")
                         .HasMaxLength(200)
@@ -787,6 +795,10 @@ namespace Kash.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CuentaOrigenId")
                         .HasColumnType("binary(16)")
                         .HasColumnName("id_cuenta_origen");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("deleted_at");
 
                     b.Property<string>("Descripcion")
                         .HasMaxLength(200)

@@ -18,12 +18,8 @@ public sealed class GenericBankCsvParser
 
     public Task<MovimientoParseResult> ParseAsync(byte[] content, ColumnMapping map, CancellationToken ct = default)
     {
-        var filas = new List<MovimientoImportDto>();
-        var errores = new List<MovimientoImportError>();
-
         var text = DecodeText(content);
         var delimiter = string.IsNullOrEmpty(map.Delimiter) ? DetectDelimiter(text) : map.Delimiter;
-        var formatosFecha = map.FechaFormatos is { Length: > 0 } ? map.FechaFormatos : FormatosFechaPorDefecto;
 
         var config = new CsvConfiguration(CultureInfo.InvariantCulture)
         {
@@ -41,10 +37,24 @@ public sealed class GenericBankCsvParser
                 todos.Add(csv.Parser.Record ?? []);
         }
 
+        return Task.FromResult(ParseFilas(todos, map, delimiter));
+    }
+
+    /// <summary>
+    /// Interpreta filas ya leídas (de un CSV o de una hoja Excel) según el mapeo. Si reconoce la cabecera
+    /// de CaixaBank, usa sus columnas aunque el mapeo pida otras.
+    /// </summary>
+    internal static MovimientoParseResult ParseFilas(List<string[]> todos, ColumnMapping map, string separadorTraza)
+    {
+        var filas = new List<MovimientoImportDto>();
+        var errores = new List<MovimientoImportError>();
+        map = FormatoCaixaBank.AplicarSiCorresponde(todos, map);
+        var formatosFecha = map.FechaFormatos is { Length: > 0 } ? map.FechaFormatos : FormatosFechaPorDefecto;
+
         var filasUtiles = todos.Skip(map.SkipRows).ToList();
         if (filasUtiles.Count == 0)
-            return Task.FromResult(new MovimientoParseResult(filas,
-                [new MovimientoImportError(0, "", "El fichero no contiene datos tras aplicar SkipRows.")]));
+            return new MovimientoParseResult(filas,
+                [new MovimientoImportError(0, "", "El fichero no contiene datos tras aplicar SkipRows.")]);
 
         string[]? header = null;
         var filasDatos = filasUtiles;
@@ -60,7 +70,9 @@ public sealed class GenericBankCsvParser
         }
 
         int? idxFecha = ResolveColumn(map.FechaColumn, header);
-        int? idxConcepto = ResolveColumn(map.ConceptoColumn, header);
+        // El concepto puede juntar varias columnas: "Movimiento+Más datos".
+        var idxConceptos = ColumnasConcepto(map).Select(c => ResolveColumn(c, header)).ToList();
+        int? idxConcepto = idxConceptos.All(i => i.HasValue) ? idxConceptos[0] : null;
         int? idxImporte = ResolveColumn(map.ImporteColumn, header);
         int? idxCargo = ResolveColumn(map.CargoColumn, header);
         int? idxAbono = ResolveColumn(map.AbonoColumn, header);
@@ -74,7 +86,7 @@ public sealed class GenericBankCsvParser
             errores.Add(new MovimientoImportError(0, "", "Debes indicar una columna de importe, o columnas de cargo/abono."));
 
         if (errores.Count > 0)
-            return Task.FromResult(new MovimientoParseResult(filas, errores));
+            return new MovimientoParseResult(filas, errores);
 
         var lineaBase = map.SkipRows + headerOffset;
         for (var r = 0; r < filasDatos.Count; r++)
@@ -85,7 +97,7 @@ public sealed class GenericBankCsvParser
             if (record.Length == 0 || record.All(string.IsNullOrWhiteSpace))
                 continue; // línea vacía
 
-            var raw = string.Join(delimiter, record);
+            var raw = string.Join(separadorTraza, record);
             try
             {
                 var fechaStr = Field(record, idxFecha)
@@ -95,7 +107,10 @@ public sealed class GenericBankCsvParser
                     && !DateTime.TryParse(fechaStr.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out fecha))
                     throw new FormatException($"Fecha con formato no reconocido: '{fechaStr}'.");
 
-                var descripcion = (Field(record, idxConcepto) ?? string.Empty).Trim();
+                var descripcion = string.Join(" · ", idxConceptos
+                    .Select(i => Field(record, i)?.Trim())
+                    .Where(v => !string.IsNullOrEmpty(v))
+                    .Distinct(StringComparer.OrdinalIgnoreCase));
 
                 decimal importe;
                 TipoMovimiento tipo;
@@ -140,8 +155,11 @@ public sealed class GenericBankCsvParser
             }
         }
 
-        return Task.FromResult(new MovimientoParseResult(filas, errores));
+        return new MovimientoParseResult(filas, errores);
     }
+
+    private static string[] ColumnasConcepto(ColumnMapping map)
+        => map.ConceptoColumn.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>
     /// Localiza la fila de cabecera real dentro de las primeras filas: la primera que contiene
@@ -150,7 +168,8 @@ public sealed class GenericBankCsvParser
     /// </summary>
     private static int LocalizarCabecera(List<string[]> filas, ColumnMapping map)
     {
-        var buscar = new[] { map.FechaColumn, map.ConceptoColumn, map.ImporteColumn, map.CargoColumn, map.AbonoColumn }
+        var buscar = new[] { map.FechaColumn, map.ImporteColumn, map.CargoColumn, map.AbonoColumn }
+            .Concat(ColumnasConcepto(map))
             .Where(s => !string.IsNullOrWhiteSpace(s) && !EsIndice(s))
             .Select(s => s!.Trim())
             .ToArray();

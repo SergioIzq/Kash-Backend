@@ -34,7 +34,8 @@ public sealed class DeleteTraspasoCommandHandler
         // 1. Cargar la entidad real desde la base de datos
         var traspaso = await _writeRepository.GetByIdAsync(id, cancellationToken);
 
-        if (traspaso == null)
+        // Mismo 404 si no existe o es de otro usuario: no se revela cuál.
+        if (traspaso == null || traspaso.UsuarioId.Value != _userContext.UserId)
         {
             return null;
         }

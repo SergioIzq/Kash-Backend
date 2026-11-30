@@ -11,4 +11,6 @@ namespace Kash.Application.Features.Gastos.Queries;
 // Hereda de AbsCreateCommand<Entidad, DTO de Respuesta>
 public sealed record GetGastoByIdQuery(Guid Id) : AbsGetByIdQuery<Gasto, GastoId, GastoDto>(Id)
 {
+    public Guid UsuarioId { get; init; }
+
 }

@@ -1,6 +1,7 @@
 using Kash.Application.Features.Movimientos.Commands.Import;
 using Kash.Application.Features.Movimientos.Commands.Import.Models;
 using Kash.Application.Features.Movimientos.Commands.Import.Parsers;
+using Kash.Application.Interfaces;
 using Kash.Application.Interfaces.Repositories;
 using Kash.Shared.Application.Interfaces;
 using SergioIzq.Application.Kernel.Interfaces;
@@ -20,21 +21,27 @@ public sealed class PrevisualizarMovimientosCommandHandler
     private readonly IUserContext _userContext;
     private readonly GenericBankCsvParser _csvParser;
     private readonly GenericBankPdfParser _pdfParser;
+    private readonly GenericBankExcelParser _excelParser;
     private readonly IMovimientoDuplicadoChecker _duplicadoChecker;
     private readonly IReglaCategorizacionReadRepository _reglaReadRepository;
+    private readonly IClasificadorMovimientos _clasificador;
 
     public PrevisualizarMovimientosCommandHandler(
         IUserContext userContext,
         GenericBankCsvParser csvParser,
         GenericBankPdfParser pdfParser,
+        GenericBankExcelParser excelParser,
         IMovimientoDuplicadoChecker duplicadoChecker,
-        IReglaCategorizacionReadRepository reglaReadRepository)
+        IReglaCategorizacionReadRepository reglaReadRepository,
+        IClasificadorMovimientos clasificador)
     {
         _userContext = userContext;
         _csvParser = csvParser;
         _pdfParser = pdfParser;
+        _excelParser = excelParser;
         _duplicadoChecker = duplicadoChecker;
         _reglaReadRepository = reglaReadRepository;
+        _clasificador = clasificador;
     }
 
     public async Task<Result<PreviewMovimientosResult>> Handle(
@@ -49,10 +56,15 @@ public sealed class PrevisualizarMovimientosCommandHandler
 
         var parse = ImportFileType.EsPdf(request.FileContent)
             ? await _pdfParser.ParseAsync(request.FileContent, map, cancellationToken)
-            : await _csvParser.ParseAsync(request.FileContent, map, cancellationToken);
+            : ImportFileType.EsExcel(request.FileContent)
+                ? await _excelParser.ParseAsync(request.FileContent, map, cancellationToken)
+                : await _csvParser.ParseAsync(request.FileContent, map, cancellationToken);
 
         // Reglas activas del usuario, ya ordenadas por prioridad: se cargan una sola vez por petición.
         var reglas = (await _reglaReadRepository.GetActivasOrdenadasAsync(usuarioId.Value, cancellationToken)).ToList();
+        // Sin regla: historial, proveedores y comercios habituales, en vez de dejarlo en "Sin clasificar".
+        var clasificar = await _clasificador.PrepararAsync(
+            usuarioId.Value, map.ConceptoNombre, [map.CategoriaGastoNombre, map.CategoriaIngresoNombre], cancellationToken);
 
         // Deduplicación contra BD: una sola query con las claves del rango del fichero,
         // en vez de una consulta por fila (que hacía lenta la previsualización).
@@ -79,6 +91,7 @@ public sealed class PrevisualizarMovimientosCommandHandler
             // Auto-categorización por reglas: si alguna coincide, sustituye a los valores por defecto.
             var regla = ReglaCategorizacionMatcher.Encontrar(reglas, mov.Descripcion, tipoStr);
             var categoriaDefecto = esGasto ? map.CategoriaGastoNombre : map.CategoriaIngresoNombre;
+            var sugerencia = regla is null ? clasificar(mov.Descripcion, esGasto) : null;
 
             movimientos.Add(new MovimientoPreviewDto(
                 Id: i.ToString(),
@@ -87,13 +100,14 @@ public sealed class PrevisualizarMovimientosCommandHandler
                 Importe: mov.Importe,
                 Tipo: tipoStr,
                 CuentaNombre: map.CuentaNombre,
-                CategoriaNombre: regla?.CategoriaNombre ?? categoriaDefecto,
-                ConceptoNombre: regla?.ConceptoNombre ?? map.ConceptoNombre,
+                CategoriaNombre: regla?.CategoriaNombre ?? sugerencia?.CategoriaNombre ?? categoriaDefecto,
+                ConceptoNombre: regla?.ConceptoNombre ?? sugerencia?.ConceptoNombre ?? map.ConceptoNombre,
                 FormaPagoNombre: regla?.FormaPagoNombre ?? map.FormaPagoNombre,
-                ProveedorNombre: esGasto ? regla?.ProveedorNombre : null,
+                ProveedorNombre: esGasto ? regla?.ProveedorNombre ?? sugerencia?.ProveedorNombre : null,
                 EsDuplicado: duplicadoEnFichero || duplicadoEnBd,
                 ReglaAplicada: regla is not null,
-                ReglaPatron: regla?.Patron));
+                ReglaPatron: regla?.Patron,
+                SugerenciaOrigen: sugerencia?.Origen));
 
             i++;
         }

@@ -1,5 +1,11 @@
 using Kash.Api.Authentication;
+using Kash.Api.Controllers;
+using System.Security.Claims;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using Kash.Application;
+using Kash.Application.Interfaces;
+using Hangfire;
 using Kash.Infrastructure;
 using Kash.Infrastructure.Configuration;
 using Kash.Infrastructure.Persistence.Command;
@@ -99,7 +105,14 @@ try
     });
 
     builder.Services.AddKernelHealthChecks(connectionString); // /health comprueba MySQL de verdad
-    builder.Services.AddRateLimiter(_ => { }); // Simplificado
+    // Lectura de tickets (Azure F0, cuota mensual limitada): unas 10 por minuto y usuario.
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        options.AddPolicy(TicketsController.PoliticaLectura, context => RateLimitPartition.GetFixedWindowLimiter(
+            context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "anonimo",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+    });
 
     // --------------------------------------------------------------------------------
     // PIPELINE DE LA APP
@@ -114,12 +127,14 @@ try
         await dbContext.Database.MigrateAsync();
     }
 
+    // Purga diaria de la papelera (movimientos eliminados fuera de Kash:Papelera:VentanaRestauracion)
+    app.Services.GetRequiredService<IRecurringJobManager>()
+        .AddOrUpdate<IPapeleraService>("papelera-purga", s => s.PurgarAsync(CancellationToken.None), Cron.Daily());
+
     app.UseSerilogRequestLogging();
 
     // Middleware de manejo de excepciones y resultados (PRIMERO)
     app.UseKernelExceptionHandling();
-
-    app.UseRateLimiter();
 
     // CORS debe ir temprano
     app.UseCors(builder.Environment.IsDevelopment() ? "LocalhostPolicy" : "ProductionPolicy");
@@ -136,6 +151,9 @@ try
 
     app.UseAuthentication();
     app.UseAuthorization();
+
+    // Después de la autenticación: la política de tickets se reparte por usuario.
+    app.UseRateLimiter();
 
     app.MapControllers();
     app.MapHealthChecks("/health");

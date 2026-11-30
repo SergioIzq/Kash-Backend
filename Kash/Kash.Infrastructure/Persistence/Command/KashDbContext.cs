@@ -22,4 +22,21 @@ public class KashDbContext : KernelDbContext
     public DbSet<ObjetivoAhorroRecord> ObjetivosAhorro => Set<ObjetivoAhorroRecord>();
 
     protected override Assembly DomainAssembly => typeof(Gasto).Assembly;
+
+    /// <summary>
+    /// Borrado lógico: el Remove que hace el DeleteCommandHandler del kernel sobre un movimiento se
+    /// guarda como UPDATE de deleted_at. El saldo ya lo ha revertido el evento de dominio del borrado.
+    /// </summary>
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        foreach (var entry in ChangeTracker.Entries<IMovimientoEliminable>().Where(e => e.State == EntityState.Deleted))
+        {
+            entry.State = EntityState.Unchanged;
+            var deletedAt = entry.Property(nameof(IMovimientoEliminable.DeletedAt));
+            deletedAt.CurrentValue = DateTime.UtcNow;
+            deletedAt.IsModified = true;
+        }
+
+        return base.SaveChangesAsync(cancellationToken);
+    }
 }

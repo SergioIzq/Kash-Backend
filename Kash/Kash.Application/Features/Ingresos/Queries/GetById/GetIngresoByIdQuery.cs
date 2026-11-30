@@ -7,4 +7,6 @@ namespace Kash.Application.Features.Ingresos.Queries;
 
 public sealed record GetIngresoByIdQuery(Guid Id) : AbsGetByIdQuery<Ingreso, IngresoId, IngresoDto>(Id)
 {
+    public Guid UsuarioId { get; init; }
+
 }

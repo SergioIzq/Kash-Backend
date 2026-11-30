@@ -17,7 +17,9 @@ public sealed record MovimientoPreviewDto(
     string? ProveedorNombre,
     bool EsDuplicado,
     bool ReglaAplicada,
-    string? ReglaPatron);
+    string? ReglaPatron,
+    // Sin regla: de dónde sale la categoría propuesta ("historial", "proveedor", "comercio"); null = valor por defecto.
+    string? SugerenciaOrigen = null);
 
 /// <summary>Resultado de la previsualización: movimientos propuestos + errores de parseo.</summary>
 public sealed record PreviewMovimientosResult(
