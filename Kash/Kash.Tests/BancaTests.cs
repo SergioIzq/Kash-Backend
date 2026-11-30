@@ -41,7 +41,9 @@ public sealed class BancaTests : IAsyncLifetime
         services.AddLogging();
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Kash:Frontend:BaseUrl"] = "https://kash.test/" }).Build());
-        services.AddDbContext<KashDbContext>(o => o.UseSqlite(_conexion));
+        // Igual que en producción (DependencyInjection): NoTracking por defecto fuera de Development.
+        services.AddDbContext<KashDbContext>(o => o.UseSqlite(_conexion)
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking));
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton<IEnableBankingClient>(_banco);
         services.AddSingleton<IBackgroundJobClient>(_backgroundJobs);
