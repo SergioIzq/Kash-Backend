@@ -22,6 +22,12 @@ public sealed class BancaAutorizacionRecord
 
 public sealed class BancaConexionRecord
 {
+    public const string EstadoSincronizacionInactiva = "inactiva";
+    public const string EstadoSincronizacionPendiente = "pendiente";
+    public const string EstadoSincronizacionEnCurso = "en_curso";
+    public const string EstadoSincronizacionCompletada = "completada";
+    public const string EstadoSincronizacionFallida = "fallida";
+
     public Guid Id { get; set; }
     public Guid UsuarioId { get; set; }
     public string SessionId { get; set; } = null!;
@@ -29,7 +35,11 @@ public sealed class BancaConexionRecord
     public string Pais { get; set; } = null!;
     public DateTime ValidaHasta { get; set; }
     public DateTime? UltimaSincronizacion { get; set; }
-    /// <summary>Último error del banco (sin datos personales); null si la última sincronización fue bien.</summary>
+    public string EstadoSincronizacion { get; set; } = EstadoSincronizacionInactiva;
+    public DateTime? SincronizacionIniciadaEn { get; set; }
+    public DateTime? SincronizacionFinalizadaEn { get; set; }
+    public int? SincronizacionNuevos { get; set; }
+    /// <summary>Último error del banco o de la sincronización (sin datos personales).</summary>
     public string? Error { get; set; }
     /// <summary>Enable Banking ha dicho que la sesión ya no vale (caducada, revocada o cerrada).</summary>
     public bool Caducada { get; set; }

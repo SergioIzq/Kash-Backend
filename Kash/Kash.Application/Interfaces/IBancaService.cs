@@ -18,7 +18,9 @@ public interface IBancaService
     Task<Result<AutorizacionBanco>> IniciarConexionAsync(Guid usuarioId, string banco, string pais, CancellationToken ct = default);
     Task<Result<ConexionBancaria>> CompletarConexionAsync(Guid usuarioId, string code, string state, CancellationToken ct = default);
     Task<Result<IReadOnlyList<ConexionBancaria>>> GetConexionesAsync(Guid usuarioId, CancellationToken ct = default);
-    Task<Result<SincronizacionResultado>> SincronizarAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default);
+    Task<Result<SincronizacionEstado>> SincronizarAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default);
+    Task<Result<SincronizacionEstado>> GetSincronizacionAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default);
+    Task EjecutarSincronizacionEnSegundoPlanoAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default);
     Task<Result> BorrarConexionAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default);
     Task<Result> VincularCuentaAsync(Guid usuarioId, Guid cuentaBancoId, Guid? cuentaKashId, CancellationToken ct = default);
 

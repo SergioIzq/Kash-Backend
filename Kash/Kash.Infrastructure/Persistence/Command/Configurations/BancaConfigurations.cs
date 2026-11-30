@@ -45,6 +45,11 @@ public sealed class BancaConexionConfiguration : IEntityTypeConfiguration<BancaC
         b.Property(r => r.Pais).HasColumnName("pais").HasMaxLength(2).IsRequired();
         b.Property(r => r.ValidaHasta).HasColumnName("valida_hasta");
         b.Property(r => r.UltimaSincronizacion).HasColumnName("ultima_sincronizacion");
+        b.Property(r => r.EstadoSincronizacion).HasColumnName("estado_sincronizacion").HasMaxLength(16)
+            .HasDefaultValue(BancaConexionRecord.EstadoSincronizacionInactiva).IsRequired();
+        b.Property(r => r.SincronizacionIniciadaEn).HasColumnName("sincronizacion_iniciada_en");
+        b.Property(r => r.SincronizacionFinalizadaEn).HasColumnName("sincronizacion_finalizada_en");
+        b.Property(r => r.SincronizacionNuevos).HasColumnName("sincronizacion_nuevos");
         b.Property(r => r.Error).HasColumnName("error").HasMaxLength(500);
         b.Property(r => r.Caducada).HasColumnName("caducada");
         b.HasMany(r => r.Cuentas).WithOne().HasForeignKey(c => c.ConexionId).OnDelete(DeleteBehavior.Cascade);

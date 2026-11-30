@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Hangfire;
 using Kash.Application.Features.Banca;
 using Kash.Application.Features.Movimientos.Commands.Preview;
 using Kash.Application.Interfaces;
@@ -30,6 +31,7 @@ public sealed class BancaTests : IAsyncLifetime
     private readonly SqliteConnection _conexion = new("Data Source=:memory:;Foreign Keys=False");
     private readonly EnableBankingFalso _banco = new();
     private readonly CreadorFalso _creador = new();
+    private readonly BackgroundJobFalso _backgroundJobs = new();
     private ServiceProvider _sp = null!;
 
     public async Task InitializeAsync()
@@ -42,6 +44,7 @@ public sealed class BancaTests : IAsyncLifetime
         services.AddDbContext<KashDbContext>(o => o.UseSqlite(_conexion));
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton<IEnableBankingClient>(_banco);
+        services.AddSingleton<IBackgroundJobClient>(_backgroundJobs);
         services.AddSingleton<IMovimientoBulkCreator>(_creador);
         services.AddSingleton<IMovimientoDuplicadoChecker, SinDuplicados>();
         services.AddSingleton<IReglaCategorizacionReadRepository, SinReglas>();
@@ -119,6 +122,56 @@ public sealed class BancaTests : IAsyncLifetime
     }
 
     // ---------- Sincronización y bandeja ----------
+
+    [Fact]
+    public async Task Sincronizacion_manual_se_encola_una_vez_y_se_consulta_hasta_completar()
+    {
+        var (conexionId, _) = await ConectarYVincular();
+        await using (var scope = _sp.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+            await db.BancaConexiones.Where(c => c.Id == conexionId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.UltimaSincronizacion, (DateTime?)null));
+        }
+
+        var trabajosAntes = _backgroundJobs.Creados;
+        var encolada = await Banca(s => s.SincronizarAsync(Usuario, conexionId));
+        Assert.True(encolada.IsSuccess);
+        Assert.Equal("pendiente", encolada.Value.Estado);
+        Assert.Equal(trabajosAntes + 1, _backgroundJobs.Creados);
+
+        var repetida = await Banca(s => s.SincronizarAsync(Usuario, conexionId));
+        Assert.True(repetida.IsSuccess);
+        Assert.Equal("pendiente", repetida.Value.Estado);
+        Assert.Equal(trabajosAntes + 1, _backgroundJobs.Creados);
+
+        await Banca(s => s.EjecutarSincronizacionEnSegundoPlanoAsync(Usuario, conexionId));
+        var finalizada = await Banca(s => s.GetSincronizacionAsync(Usuario, conexionId));
+        Assert.True(finalizada.IsSuccess);
+        Assert.Equal("completada", finalizada.Value.Estado);
+        Assert.Equal(0, finalizada.Value.Nuevos);
+        Assert.NotNull(finalizada.Value.FinalizadaEn);
+    }
+
+    [Fact]
+    public async Task Fallo_al_encolar_queda_visible_en_el_estado_de_sincronizacion()
+    {
+        var (conexionId, _) = await ConectarYVincular();
+        await using (var scope = _sp.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+            await db.BancaConexiones.Where(c => c.Id == conexionId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.UltimaSincronizacion, (DateTime?)null));
+        }
+
+        _backgroundJobs.FallarCreacion = true;
+        var resultado = await Banca(s => s.SincronizarAsync(Usuario, conexionId));
+        var estado = await Banca(s => s.GetSincronizacionAsync(Usuario, conexionId));
+
+        Assert.Equal("Banca.SincronizacionNoDisponible", resultado.Error.Code);
+        Assert.Equal("fallida", estado.Value.Estado);
+        Assert.Equal("No se pudo poner la sincronización en cola.", estado.Value.Error);
+    }
 
     [Fact]
     public async Task Sincronizar_dos_veces_no_duplica_pendientes()
@@ -229,7 +282,9 @@ public sealed class BancaTests : IAsyncLifetime
     {
         await Configurar(Usuario);
         await Banca(s => s.IniciarConexionAsync(Usuario, "Mock ASPSP", "ES"));
-        var conexion = (await Banca(s => s.CompletarConexionAsync(Usuario, "code", _banco.Auth!.State))).Value;
+        var conexionInicial = (await Banca(s => s.CompletarConexionAsync(Usuario, "code", _banco.Auth!.State))).Value;
+        await Banca(s => s.EjecutarSincronizacionEnSegundoPlanoAsync(Usuario, conexionInicial.Id));
+        var conexion = (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single();
         Assert.Equal(("activa", "ES12 **** **** **** 7890", 1523.40m), (conexion.Estado, conexion.Cuentas[0].IbanEnmascarado, conexion.Cuentas[0].SaldoBanco));
 
         var cuentaBancoId = conexion.Cuentas[0].CuentaBancoId;
@@ -252,6 +307,23 @@ public sealed class BancaTests : IAsyncLifetime
         Guid.Parse(p.Id), p.Fecha, p.Descripcion, p.Importe, p.Tipo, p.CuentaNombre, p.CategoriaNombre, p.ConceptoNombre, p.FormaPagoNombre, p.ProveedorNombre);
 
     private sealed record LlamadaAuth(string Banco, string Pais, DateTimeOffset ValidaHasta, string UrlRetorno, string State);
+
+    private sealed class BackgroundJobFalso : IBackgroundJobClient
+    {
+        public int Creados { get; private set; }
+        public bool FallarCreacion { get; set; }
+
+        public string Create(Hangfire.Common.Job job, Hangfire.States.IState state)
+        {
+            if (FallarCreacion)
+                throw new BackgroundJobClientException("No se pudo crear el trabajo.", new InvalidOperationException());
+
+            Creados++;
+            return $"job-{Creados}";
+        }
+
+        public bool ChangeState(string jobId, Hangfire.States.IState state, string? expectedState) => true;
+    }
 
     /// <summary>Enable Banking simulado: un banco (Mock ASPSP, 180 días), una cuenta y dos movimientos.</summary>
     private sealed class EnableBankingFalso : IEnableBankingClient
