@@ -197,7 +197,8 @@ public sealed class UpdateGastoProgramadoCommandHandler
             await _jobSchedulingService.UpdateRecurringJobAsync(
                 entity.HangfireJobId,
                 entity.FechaEjecucion,
-                entity.Frecuencia.Value,
+                // Hangfire espera una expresión cron ("0 0 1 * *"), no la frecuencia ("Mensual"): igual que al crear.
+                CreateGastoProgramadoCommandHandler.ConvertToCronExpression(entity.Frecuencia.Value, entity.FechaEjecucion),
                 () => ExecuteGastoProgramadoAsync(entityId));
         }
         else

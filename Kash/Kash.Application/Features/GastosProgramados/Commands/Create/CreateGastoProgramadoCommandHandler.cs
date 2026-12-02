@@ -210,7 +210,7 @@ public sealed class CreateGastoProgramadoCommandHandler
     /// Convierte el valor de Frecuencia (Diario, Semanal, etc.) a una expresión cron válida.
     /// Respeta la hora y minutos de FechaEjecucion.
     /// </summary>
-    private static string ConvertToCronExpression(string frecuencia, DateTime fechaEjecucion)
+    internal static string ConvertToCronExpression(string frecuencia, DateTime fechaEjecucion)
     {
         var minuto = fechaEjecucion.Minute;
         var hora = fechaEjecucion.Hour;
