@@ -1391,6 +1391,37 @@ namespace Kash.Infrastructure.Persistence.Migrations
                     b.ToTable("movimientos_extra", (string)null);
                 });
 
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.NotificacionEstadoRecord", b =>
+                {
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.Property<string>("Clave")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("clave");
+
+                    b.Property<bool>("Descartada")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("descartada");
+
+                    b.Property<DateTime>("FechaActualizacion")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha_actualizacion");
+
+                    b.Property<bool>("Leida")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("leida");
+
+                    b.HasKey("UsuarioId", "Clave");
+
+                    b.HasIndex("FechaActualizacion")
+                        .HasDatabaseName("idx_notificaciones_estado_fecha");
+
+                    b.ToTable("notificaciones_estado", (string)null);
+                });
+
             modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.ObjetivoAhorroRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1441,6 +1472,142 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("idx_objetivos_ahorro_usuario");
 
                     b.ToTable("objetivos_ahorro", (string)null);
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.PushAvisoEnviadoRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Clave")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)")
+                        .HasColumnName("clave");
+
+                    b.Property<DateTime>("Fecha")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Fecha")
+                        .HasDatabaseName("idx_push_avisos_fecha");
+
+                    b.HasIndex("Id")
+                        .IsUnique();
+
+                    b.HasIndex("UsuarioId", "Clave")
+                        .IsUnique()
+                        .HasDatabaseName("ux_push_avisos_usuario_clave");
+
+                    b.ToTable("push_avisos_enviados", (string)null);
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.PushPreferenciaRecord", b =>
+                {
+                    b.Property<Guid>("UsuarioId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.Property<bool>("Banco")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("banco");
+
+                    b.Property<DateTime>("FechaActualizacion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha_actualizacion")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<bool>("Presupuesto")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("presupuesto");
+
+                    b.Property<bool>("Programados")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("programados");
+
+                    b.Property<bool>("Resumen")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("resumen");
+
+                    b.HasKey("UsuarioId");
+
+                    b.ToTable("push_preferencias", (string)null);
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.PushSuscripcionRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Auth")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("auth");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("varchar(2000)")
+                        .HasColumnName("endpoint");
+
+                    b.Property<string>("EndpointHash")
+                        .IsRequired()
+                        .HasColumnType("char(64)")
+                        .HasColumnName("endpoint_hash");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha_creacion")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<string>("P256dh")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("p256dh");
+
+                    b.Property<DateTime?>("UltimoEnvio")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("ultimo_envio");
+
+                    b.Property<string>("UserAgent")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)")
+                        .HasColumnName("user_agent");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EndpointHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_push_suscripciones_endpoint");
+
+                    b.HasIndex("Id")
+                        .IsUnique();
+
+                    b.HasIndex("UsuarioId")
+                        .HasDatabaseName("idx_push_suscripciones_usuario");
+
+                    b.ToTable("push_suscripciones", (string)null);
                 });
 
             modelBuilder.Entity("Kash.Domain.Concepto", b =>

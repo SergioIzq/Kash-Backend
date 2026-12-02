@@ -62,6 +62,7 @@ public sealed class BancaService : IBancaService
     private readonly ICacheService _cacheService;
     private readonly IMovimientoBulkCreator _bulkCreator;
     private readonly IReglaCategorizacionReadRepository _reglas;
+    private readonly IPushService _push;
 
     public BancaService(
         KashDbContext db,
@@ -74,8 +75,10 @@ public sealed class BancaService : IBancaService
         ILogger<BancaService> logger,
         ICacheService cacheService,
         IMovimientoBulkCreator bulkCreator,
-        IReglaCategorizacionReadRepository reglas)
+        IReglaCategorizacionReadRepository reglas,
+        IPushService push)
     {
+        _push = push;
         _cacheService = cacheService;
         _bulkCreator = bulkCreator;
         _reglas = reglas;
@@ -408,6 +411,9 @@ public sealed class BancaService : IBancaService
             conexion.SincronizacionFinalizadaEn = DateTime.UtcNow;
             conexion.SincronizacionNuevos = nuevos;
             await _db.SaveChangesAsync(workerCt);
+
+            if (conexion.Error is null && nuevos > 0)
+                await AvisarPendientesAsync(usuarioId, CancellationToken.None);
         }
         catch (OperationCanceledException ex)
         {
@@ -702,6 +708,36 @@ public sealed class BancaService : IBancaService
         _logger.LogInformation("Conexión {ConexionId} sincronizada en {Ms} ms: {Nuevos} movimientos nuevos",
             conexion.Id, (DateTime.UtcNow - inicio).TotalMilliseconds, nuevos);
         return nuevos;
+    }
+
+    /// <summary>
+    /// Notificación push "tienes N movimientos del banco por revisar" tras una lectura con novedades.
+    /// Cuenta lo que queda en la bandeja (lo aceptado automáticamente ya no está). Un fallo aquí no afecta a la
+    /// sincronización, que ya está guardada.
+    /// </summary>
+    private async Task AvisarPendientesAsync(Guid usuarioId, CancellationToken ct)
+    {
+        try
+        {
+            var pendientes = await (
+                    from m in _db.BancaMovimientos
+                    join c in _db.BancaCuentas on m.CuentaBancoId equals c.Id
+                    where m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && c.CuentaKashId != null
+                    select m.Id)
+                .CountAsync(ct);
+            if (pendientes == 0) return;
+
+            await _push.EnviarAsync(usuarioId, new NotificacionPush(
+                pendientes == 1 ? "1 movimiento del banco por revisar" : $"{pendientes} movimientos del banco por revisar",
+                "Revísalos para que tus cuentas y presupuestos estén al día.",
+                "/movimientos/banco",
+                "banco-pendientes",
+                TipoAvisoPush.Banco), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "No se pudo enviar el aviso push de movimientos pendientes a {UsuarioId}", usuarioId);
+        }
     }
 
     private static bool EstaEnCurso(string estado)

@@ -1,4 +1,5 @@
-﻿using Kash.Application.Features.Ingresos.Commands;
+﻿using Kash.Application.Interfaces;
+using Kash.Application.Features.Ingresos.Commands;
 using Kash.Application.Interfaces.Repositories;
 using Kash.Domain;
 using SergioIzq.Application.Kernel.Messaging;
@@ -23,6 +24,7 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
     private readonly IReadRepository<Cuenta, CuentaDto, CuentaId> _cuentaReadRepository;
     private readonly IMediator _mediator;
     private readonly IEmailService _emailService;
+    private readonly IPushService _push;
     private readonly ILogger<ExecuteIngresoProgramadoCommandHandler> _logger;
 
     public ExecuteIngresoProgramadoCommandHandler(
@@ -31,6 +33,7 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
         IReadRepository<Cuenta, CuentaDto, CuentaId> cuentaReadRepository,
         IMediator mediator,
         IEmailService emailService,
+        IPushService push,
         ILogger<ExecuteIngresoProgramadoCommandHandler> logger)
     {
         _ingresoProgramadoReadRepository = ingresoProgramadoReadRepository;
@@ -38,6 +41,7 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
         _cuentaReadRepository = cuentaReadRepository;
         _mediator = mediator;
         _emailService = emailService;
+        _push = push;
         _logger = logger;
     }
 
@@ -109,6 +113,14 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
 
                 // NUEVO: Enviar email de notificación al usuario
                 await EnviarEmailNotificacionAsync(ingresoProgramado with { Importe = importe }, cancellationToken);
+
+                // Aviso push (si el usuario lo tiene activado): sin importe, se ve en la pantalla de bloqueo.
+                await _push.EnviarAsync(ingresoProgramado.UsuarioId, new NotificacionPush(
+                    "Ingreso programado registrado",
+                    string.IsNullOrWhiteSpace(ingresoProgramado.CuentaNombre) ? $"Se ha registrado «{ingresoProgramado.ConceptoNombre}»." : $"Se ha registrado «{ingresoProgramado.ConceptoNombre}» en {ingresoProgramado.CuentaNombre}.",
+                    "/ingresos",
+                    $"programado-{ingresoProgramado.Id:N}",
+                    TipoAvisoPush.Programados), cancellationToken);
             }
             else
             {

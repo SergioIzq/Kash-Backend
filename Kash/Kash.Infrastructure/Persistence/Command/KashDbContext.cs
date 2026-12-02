@@ -29,6 +29,14 @@ public class KashDbContext : KernelDbContext
     public DbSet<BancaMovimientoRecord> BancaMovimientos => Set<BancaMovimientoRecord>();
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
 
+    // Notificaciones push (Web Push)
+    public DbSet<PushSuscripcionRecord> PushSuscripciones => Set<PushSuscripcionRecord>();
+    public DbSet<PushPreferenciaRecord> PushPreferencias => Set<PushPreferenciaRecord>();
+    public DbSet<PushAvisoEnviadoRecord> PushAvisosEnviados => Set<PushAvisoEnviadoRecord>();
+
+    // Avisos de la campana leídos o descartados (sincronizados entre dispositivos)
+    public DbSet<NotificacionEstadoRecord> NotificacionesEstado => Set<NotificacionEstadoRecord>();
+
     protected override Assembly DomainAssembly => typeof(Gasto).Assembly;
 
     /// <summary>

@@ -53,6 +53,35 @@ public class DashboardController : AbsController
     }
 
     /// <summary>
+    /// Todo lo que muestra el dashboard en una sola petición: resumen, programados, ritmo de gasto,
+    /// presupuestos, objetivos y gasto por categoría del mes.
+    /// </summary>
+    /// <param name="hoy">Fecha local del usuario (yyyy-MM-dd). Si falta o está lejos de la del servidor, se usa la del servidor.</param>
+    [HttpGet("completo")]
+    [ProducesResponseType(typeof(DashboardCompletoDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetCompleto([FromQuery] DateTime? hoy = null)
+    {
+        if (RequireCurrentUserId(out var usuarioId) is { } unauthorized) return unauthorized;
+
+        // Solo se acepta la fecha del cliente para corregir la zona horaria (±1 día respecto al servidor).
+        var servidor = DateTime.UtcNow.Date;
+        var fecha = hoy.HasValue && Math.Abs((hoy.Value.Date - servidor).TotalDays) <= 1 ? hoy.Value.Date : servidor;
+
+        return await SendAndHandleAsync(new GetDashboardCompletoQuery(usuarioId, fecha));
+    }
+
+    /// <summary>
+    /// Gastos entre dos días (ambos incluidos) agrupados por categoría y etiquetas.
+    /// </summary>
+    [HttpGet("gastos-categoria")]
+    [ProducesResponseType(typeof(List<GastoCategoriaEtiquetasDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetGastosCategoria([FromQuery] DateTime desde, [FromQuery] DateTime hasta)
+    {
+        if (RequireCurrentUserId(out var usuarioId) is { } unauthorized) return unauthorized;
+        return await SendAndHandleAsync(new GetGastosCategoriaQuery(usuarioId, desde.Date, hasta.Date));
+    }
+
+    /// <summary>
     /// Obtiene el histórico de los últimos N meses.
     /// </summary>
     [HttpGet("historico")]
