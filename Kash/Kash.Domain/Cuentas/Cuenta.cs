@@ -34,6 +34,11 @@ public sealed class Cuenta : AbsEntity<CuentaId>
     public void Update(Nombre nombre) => Nombre = nombre;
 
     /// <summary>
+    /// Fija el saldo a un valor conocido (el que da el banco). Puede ser negativo: un descubierto es real.
+    /// </summary>
+    public void FijarSaldo(decimal saldo) => Saldo = Cantidad.CreateFromDatabase(Math.Round(saldo, 2));
+
+    /// <summary>
     /// Deposita una cantidad en la cuenta, aumentando el saldo.
     /// </summary>
     public void Depositar(Cantidad cantidad)

@@ -86,13 +86,56 @@ public class BancaController : AbsController
 
     [HttpPut("cuentas/{cuentaBancoId:guid}")]
     public async Task<IActionResult> VincularCuenta(Guid cuentaBancoId, [FromBody] VincularCuentaRequest request, CancellationToken ct)
-        => RequireCurrentUserId(out var u) ?? Responder(await _banca.VincularCuentaAsync(u, cuentaBancoId, request.CuentaKashId, ct));
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.VincularCuentaAsync(u, cuentaBancoId, request.CuentaKashId, request.ImportarDesde, ct));
+
+    /// <summary>Pone el saldo de la cuenta de Kash vinculada igual al último saldo leído del banco.</summary>
+    [HttpPost("cuentas/{cuentaBancoId:guid}/ajustar-saldo")]
+    public async Task<IActionResult> AjustarSaldo(Guid cuentaBancoId, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.AjustarSaldoAsync(u, cuentaBancoId, ct));
 
     // ---------- Bandeja ----------
 
     [HttpGet("pendientes")]
     public async Task<IActionResult> GetPendientes(CancellationToken ct)
         => RequireCurrentUserId(out var u) ?? Responder(await _banca.GetPendientesAsync(u, ct));
+
+    /// <summary>Activa o desactiva la creación automática de los movimientos claros al sincronizar.</summary>
+    [HttpPut("configuracion/auto-aceptar")]
+    public async Task<IActionResult> SetAutoAceptar([FromBody] AutoAceptarRequest request, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.SetAutoAceptarAsync(u, request.Activo, ct));
+
+    /// <summary>Lo creado automáticamente en los últimos 7 días.</summary>
+    [HttpGet("pendientes/automaticos")]
+    public async Task<IActionResult> GetAutomaticos(CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.GetAutomaticosAsync(u, ct));
+
+    /// <summary>Borra lo creado automáticamente y lo devuelve a la bandeja (ya no se aceptará solo).</summary>
+    [HttpPost("pendientes/{id:guid}/deshacer-automatico")]
+    public async Task<IActionResult> DeshacerAutomatico(Guid id, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.DeshacerAutomaticoAsync(u, id, ct));
+
+    /// <summary>Ids de gastos, ingresos y traspasos de Kash que el banco ha confirmado.</summary>
+    [HttpGet("confirmados")]
+    public async Task<IActionResult> GetConfirmados(CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.GetConfirmadosAsync(u, ct));
+
+    /// <summary>Apuntados a mano en cuentas vinculadas que, pasados 5 días, no aparecen en el banco.</summary>
+    [HttpGet("sin-confirmar")]
+    public async Task<IActionResult> GetSinConfirmar(CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.GetSinConfirmarAsync(u, ct));
+
+    /// <summary>
+    /// Saca de la bandeja lo que ya estaba registrado en Kash (mismo importe y tipo en la cuenta vinculada, ±3 días)
+    /// y devuelve lo emparejado para enseñárselo al usuario. Llamarlo antes de GET pendientes.
+    /// </summary>
+    [HttpPost("pendientes/emparejar")]
+    public async Task<IActionResult> EmparejarPendientes(CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.EmparejarPendientesAsync(u, ct));
+
+    /// <summary>Acepta una pareja de pendientes (salida de una cuenta, entrada en otra) como un único traspaso.</summary>
+    [HttpPost("pendientes/traspaso")]
+    public async Task<IActionResult> ConfirmarTraspaso([FromBody] ConfirmarTraspasoRequest request, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.ConfirmarTraspasoAsync(u, request.GastoId, request.IngresoId, ct));
 
     [HttpPost("pendientes/confirmar")]
     public async Task<IActionResult> Confirmar([FromBody] ConfirmarPendientesRequest request, CancellationToken ct)
@@ -126,6 +169,8 @@ public sealed class GuardarConfiguracionBancaRequest
 
 public sealed record ConectarBancoRequest(string Banco, string Pais = "ES");
 public sealed record CompletarConexionRequest(string Code, string State);
-public sealed record VincularCuentaRequest(Guid? CuentaKashId);
+public sealed record VincularCuentaRequest(Guid? CuentaKashId, DateTime? ImportarDesde = null);
 public sealed record ConfirmarPendientesRequest(List<MovimientoBancoConfirmar>? Items);
 public sealed record DescartarPendientesRequest(List<Guid>? Ids);
+public sealed record ConfirmarTraspasoRequest(Guid GastoId, Guid IngresoId);
+public sealed record AutoAceptarRequest(bool Activo);

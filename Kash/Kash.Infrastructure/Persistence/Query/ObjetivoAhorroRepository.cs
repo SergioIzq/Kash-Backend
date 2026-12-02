@@ -17,24 +17,28 @@ public sealed class ObjetivoAhorroRepository : ApplicationInterface.IObjetivoAho
     public async Task<IReadOnlyList<ObjetivoAhorroDto>> GetByUsuarioAsync(Guid usuarioId, CancellationToken cancellationToken = default)
     {
         using var connection = _dbConnectionFactory.CreateConnection();
+        // Con cuenta ligada, lo ahorrado es el saldo de esa cuenta (se mueve solo con el banco o los movimientos).
         const string sql = @"
-            SELECT id AS Id, nombre AS Nombre, importe_objetivo AS ImporteObjetivo, importe_ahorrado AS ImporteAhorrado,
-                   fecha_limite AS FechaLimite, fecha_creacion AS FechaCreacion
-            FROM objetivos_ahorro
-            WHERE id_usuario = @UsuarioId
-            ORDER BY (importe_ahorrado >= importe_objetivo), fecha_limite IS NULL, fecha_limite, fecha_creacion";
+            SELECT o.id AS Id, o.nombre AS Nombre, o.importe_objetivo AS ImporteObjetivo,
+                   COALESCE(c.saldo, o.importe_ahorrado) AS ImporteAhorrado,
+                   o.fecha_limite AS FechaLimite, o.fecha_creacion AS FechaCreacion,
+                   c.id AS CuentaId, c.nombre AS CuentaNombre
+            FROM objetivos_ahorro o
+            LEFT JOIN cuentas c ON c.id = o.id_cuenta AND c.id_usuario = o.id_usuario
+            WHERE o.id_usuario = @UsuarioId
+            ORDER BY (COALESCE(c.saldo, o.importe_ahorrado) >= o.importe_objetivo), o.fecha_limite IS NULL, o.fecha_limite, o.fecha_creacion";
         var filas = await connection.QueryAsync<ObjetivoAhorroDto>(
             new CommandDefinition(sql, new { UsuarioId = usuarioId }, cancellationToken: cancellationToken));
         return filas.ToList();
     }
 
-    public async Task<Guid> CrearAsync(Guid usuarioId, string nombre, decimal importeObjetivo, decimal importeAhorrado, DateTime? fechaLimite, CancellationToken cancellationToken = default)
+    public async Task<Guid> CrearAsync(Guid usuarioId, string nombre, decimal importeObjetivo, decimal importeAhorrado, DateTime? fechaLimite, Guid? cuentaId, CancellationToken cancellationToken = default)
     {
         using var connection = _dbConnectionFactory.CreateConnection();
         var id = Guid.NewGuid();
         const string sql = @"
-            INSERT INTO objetivos_ahorro (id, id_usuario, nombre, importe_objetivo, importe_ahorrado, fecha_limite, fecha_creacion)
-            VALUES (@Id, @UsuarioId, @Nombre, @ImporteObjetivo, @ImporteAhorrado, @FechaLimite, UTC_TIMESTAMP())";
+            INSERT INTO objetivos_ahorro (id, id_usuario, nombre, importe_objetivo, importe_ahorrado, fecha_limite, fecha_creacion, id_cuenta)
+            VALUES (@Id, @UsuarioId, @Nombre, @ImporteObjetivo, @ImporteAhorrado, @FechaLimite, UTC_TIMESTAMP(), @CuentaId)";
         await connection.ExecuteAsync(new CommandDefinition(sql, new
         {
             Id = id,
@@ -42,17 +46,18 @@ public sealed class ObjetivoAhorroRepository : ApplicationInterface.IObjetivoAho
             Nombre = nombre,
             ImporteObjetivo = importeObjetivo,
             ImporteAhorrado = importeAhorrado,
-            FechaLimite = fechaLimite
+            FechaLimite = fechaLimite,
+            CuentaId = cuentaId
         }, cancellationToken: cancellationToken));
         return id;
     }
 
-    public async Task<bool> ActualizarAsync(Guid usuarioId, Guid id, string nombre, decimal importeObjetivo, decimal importeAhorrado, DateTime? fechaLimite, CancellationToken cancellationToken = default)
+    public async Task<bool> ActualizarAsync(Guid usuarioId, Guid id, string nombre, decimal importeObjetivo, decimal importeAhorrado, DateTime? fechaLimite, Guid? cuentaId, CancellationToken cancellationToken = default)
     {
         using var connection = _dbConnectionFactory.CreateConnection();
         const string sql = @"
             UPDATE objetivos_ahorro
-            SET nombre = @Nombre, importe_objetivo = @ImporteObjetivo, importe_ahorrado = @ImporteAhorrado, fecha_limite = @FechaLimite
+            SET nombre = @Nombre, importe_objetivo = @ImporteObjetivo, importe_ahorrado = @ImporteAhorrado, fecha_limite = @FechaLimite, id_cuenta = @CuentaId
             WHERE id = @Id AND id_usuario = @UsuarioId";
         var afectadas = await connection.ExecuteAsync(new CommandDefinition(sql, new
         {
@@ -61,7 +66,8 @@ public sealed class ObjetivoAhorroRepository : ApplicationInterface.IObjetivoAho
             Nombre = nombre,
             ImporteObjetivo = importeObjetivo,
             ImporteAhorrado = importeAhorrado,
-            FechaLimite = fechaLimite
+            FechaLimite = fechaLimite,
+            CuentaId = cuentaId
         }, cancellationToken: cancellationToken));
         return afectadas > 0 || await ExisteAsync(usuarioId, id, cancellationToken);
     }

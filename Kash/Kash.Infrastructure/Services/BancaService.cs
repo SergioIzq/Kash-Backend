@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using Hangfire;
 using Kash.Application.Features.Banca;
+using Kash.Application.Features.Gastos.Commands;
+using Kash.Application.Features.Ingresos.Commands;
 using Kash.Application.Features.Movimientos.Commands.Confirm;
 using Kash.Application.Features.Movimientos.Commands.Import.Models;
 using Kash.Application.Features.Movimientos.Commands.Preview;
@@ -9,12 +11,15 @@ using Kash.Domain;
 using Kash.Domain.Errors;
 using Kash.Infrastructure.Persistence.Command;
 using Kash.Infrastructure.Persistence.Command.Entities;
+using Kash.Shared.Domain.ValueObjects;
 using Kash.Shared.Domain.ValueObjects.Ids;
 using MediatR;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using SergioIzq.Application.Kernel.Services;
+using SergioIzq.Domain.Kernel.Abstractions.Enums;
 using SergioIzq.Domain.Kernel.Abstractions.Results;
 
 namespace Kash.Infrastructure.Services;
@@ -34,6 +39,12 @@ public sealed class BancaService : IBancaService
     private static readonly TimeSpan AvisoCaducidad = TimeSpan.FromDays(7);
     private const int DiasPrimeraLectura = 90;
     private const int DiasMargen = 3;
+    private const int DiasParejaTraspaso = 2;
+    private const int DiasEmparejado = 3;
+    private const int DiasSinConfirmar = 5;
+    private const int DiasRevisionSinConfirmar = 60;
+    private const int DiasAutomaticosRecientes = 7;
+    private const decimal ToleranciaSaldo = 0.005m;
 
     private readonly KashDbContext _db;
     private readonly IEnableBankingClient _client;
@@ -43,6 +54,8 @@ public sealed class BancaService : IBancaService
     private readonly PropuestaMovimientos _propuesta;
     private readonly IBackgroundJobClient _backgroundJobs;
     private readonly ILogger<BancaService> _logger;
+    private readonly ICacheService _cacheService;
+    private readonly IMovimientoBulkCreator _bulkCreator;
 
     public BancaService(
         KashDbContext db,
@@ -52,8 +65,12 @@ public sealed class BancaService : IBancaService
         ISender sender,
         PropuestaMovimientos propuesta,
         IBackgroundJobClient backgroundJobs,
-        ILogger<BancaService> logger)
+        ILogger<BancaService> logger,
+        ICacheService cacheService,
+        IMovimientoBulkCreator bulkCreator)
     {
+        _cacheService = cacheService;
+        _bulkCreator = bulkCreator;
         _db = db;
         _client = client;
         _protector = dataProtection.CreateProtector("Kash.Banca.ClavePrivada.v1");
@@ -69,7 +86,7 @@ public sealed class BancaService : IBancaService
     public async Task<Result<ConfiguracionBanca>> GetConfiguracionAsync(Guid usuarioId, CancellationToken ct = default)
     {
         var config = await _db.BancaConfiguraciones.AsNoTracking().FirstOrDefaultAsync(c => c.UsuarioId == usuarioId, ct);
-        return Result.Success(new ConfiguracionBanca(config is not null, config?.ApplicationId, config?.NombreAplicacion, UrlRetorno()));
+        return Result.Success(new ConfiguracionBanca(config is not null, config?.ApplicationId, config?.NombreAplicacion, UrlRetorno(), config?.AutoAceptar ?? false));
     }
 
     public async Task<Result<ConfiguracionBanca>> GuardarConfiguracionAsync(Guid usuarioId, string applicationId, string clavePrivadaPem, CancellationToken ct = default)
@@ -116,7 +133,14 @@ public sealed class BancaService : IBancaService
         await _db.SaveChangesAsync(ct);
 
         _logger.LogInformation("Configuración de Enable Banking guardada para {UsuarioId}", usuarioId);
-        return Result.Success(new ConfiguracionBanca(true, applicationId, nombre, UrlRetorno()));
+        return Result.Success(new ConfiguracionBanca(true, applicationId, nombre, UrlRetorno(), config.AutoAceptar));
+    }
+
+    public async Task<Result> SetAutoAceptarAsync(Guid usuarioId, bool activo, CancellationToken ct = default)
+    {
+        var n = await _db.BancaConfiguraciones.Where(c => c.UsuarioId == usuarioId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.AutoAceptar, activo), ct);
+        return n > 0 ? Result.Success() : Result.Failure(BancaErrors.NoConfigurada);
     }
 
     public async Task<Result> BorrarConfiguracionAsync(Guid usuarioId, CancellationToken ct = default)
@@ -411,7 +435,7 @@ public sealed class BancaService : IBancaService
         return Result.Success();
     }
 
-    public async Task<Result> VincularCuentaAsync(Guid usuarioId, Guid cuentaBancoId, Guid? cuentaKashId, CancellationToken ct = default)
+    public async Task<Result> VincularCuentaAsync(Guid usuarioId, Guid cuentaBancoId, Guid? cuentaKashId, DateTime? importarDesde = null, CancellationToken ct = default)
     {
         var cuenta = await _db.BancaCuentas.AsTracking().FirstOrDefaultAsync(c => c.Id == cuentaBancoId && c.UsuarioId == usuarioId, ct);
         if (cuenta is null) return Result.Failure(BancaErrors.NoEncontrado);
@@ -424,9 +448,51 @@ public sealed class BancaService : IBancaService
                 return Result.Failure(BancaErrors.NoEncontrado);
         }
 
+        if (cuenta.CuentaKashId != cuentaKashId)
+        {
+            cuenta.SaldoFijadoEn = null; // la siguiente lectura fija el saldo de la nueva cuenta con el del banco
+            // Si la cuenta ya tiene su historial en Kash, por defecto solo entra lo nuevo.
+            cuenta.ImportarDesde = importarDesde?.Date
+                ?? (cuentaKashId is { } k && await TieneMovimientosAsync(k, ct) ? DateTime.UtcNow.Date : null);
+        }
+        else if (importarDesde is not null)
+            cuenta.ImportarDesde = importarDesde.Value.Date;
         cuenta.CuentaKashId = cuentaKashId;
         await _db.SaveChangesAsync(ct);
         return Result.Success();
+    }
+
+    /// <summary>
+    /// Pone el saldo de la cuenta de Kash igual al último saldo leído del banco. Los movimientos de la bandeja
+    /// con fecha hasta la de ese saldo se aceptarán sin moverlo (ya están dentro).
+    /// </summary>
+    public async Task<Result> AjustarSaldoAsync(Guid usuarioId, Guid cuentaBancoId, CancellationToken ct = default)
+    {
+        var cuenta = await _db.BancaCuentas.AsTracking().FirstOrDefaultAsync(c => c.Id == cuentaBancoId && c.UsuarioId == usuarioId, ct);
+        if (cuenta is null) return Result.Failure(BancaErrors.NoEncontrado);
+        if (!await FijarSaldoKashAsync(cuenta, ct)) return Result.Failure(BancaErrors.SinSaldoBanco);
+
+        await _db.SaveChangesAsync(ct);
+        await _cacheService.RemoveAsync($"list_version:Cuenta:{usuarioId}");
+        return Result.Success();
+    }
+
+    /// <summary>Saldo de Kash = saldo del banco, y anota hasta qué fecha incluye movimientos. No guarda.</summary>
+    private async Task<bool> FijarSaldoKashAsync(BancaCuentaRecord cuenta, CancellationToken ct, bool soloSiNuevaOCuadra = false)
+    {
+        if (cuenta.CuentaKashId is not { } kashId || cuenta.SaldoBanco is not { } saldo) return false;
+
+        var id = CuentaId.CreateFromDatabase(kashId);
+        var usuario = UsuarioId.CreateFromDatabase(cuenta.UsuarioId);
+        var kash = await _db.Set<Cuenta>().AsTracking().FirstOrDefaultAsync(c => c.Id == id && c.UsuarioId == usuario, ct);
+        if (kash is null) return false;
+        // Una cuenta con historial y otro saldo no se pisa sin preguntar: la diferencia puede ser algo sin apuntar.
+        if (soloSiNuevaOCuadra && Math.Abs(kash.Saldo.Valor - saldo) >= ToleranciaSaldo && await TieneMovimientosAsync(kashId, ct))
+            return false;
+
+        kash.FijarSaldo(saldo);
+        cuenta.SaldoFijadoEn = cuenta.FechaSaldo ?? DateTime.UtcNow;
+        return true;
     }
 
     // ---------------------------------------------------------------- Sincronización
@@ -513,6 +579,7 @@ public sealed class BancaService : IBancaService
     {
         var inicio = DateTime.UtcNow;
         var nuevos = 0;
+        var saldoFijado = false;
         var vinculadas = conexion.Cuentas.Where(c => c.CuentaKashId is not null).ToList();
         if (vinculadas.Count == 0)
         {
@@ -532,7 +599,13 @@ public sealed class BancaService : IBancaService
                     cuenta.FechaSaldo = (saldo.Fecha ?? DateTimeOffset.UtcNow).UtcDateTime;
                 }
 
-                var desde = DateOnly.FromDateTime(cuenta.UltimaLectura?.AddDays(-DiasMargen) ?? DateTime.UtcNow.AddDays(-DiasPrimeraLectura));
+                // Primera lectura desde que se vinculó: una cuenta nueva arranca con el saldo real del banco.
+                if (cuenta.SaldoFijadoEn is null && await FijarSaldoKashAsync(cuenta, ct, soloSiNuevaOCuadra: true))
+                    saldoFijado = true;
+
+                var inicioLectura = cuenta.UltimaLectura?.AddDays(-DiasMargen) ?? DateTime.UtcNow.AddDays(-DiasPrimeraLectura);
+                if (cuenta.ImportarDesde > inicioLectura) inicioLectura = cuenta.ImportarDesde.Value;
+                var desde = DateOnly.FromDateTime(inicioLectura);
                 var movimientos = await _client.GetMovimientosAsync(credenciales, cuenta.AccountUid, desde, ct);
 
                 var claves = movimientos.Select(m => m.Clave).Distinct().ToList();
@@ -541,8 +614,17 @@ public sealed class BancaService : IBancaService
                         .Select(m => m.ClaveExterna).ToListAsync(ct))
                     .ToHashSet();
 
+                // Provisionales que el banco ya no devuelve (contabilizados con otra clave o anulados): se quitan,
+                // y si se habían aceptado, su gasto de Kash queda libre para emparejarse con el contabilizado.
+                var provisionalesLeidas = movimientos.Where(m => m.Provisional).Select(m => m.Clave).ToHashSet();
+                var inicioDia = inicioLectura.Date;
+                var desaparecidas = await _db.BancaMovimientos.AsTracking()
+                    .Where(m => m.CuentaBancoId == cuenta.Id && m.Provisional && m.Fecha >= inicioDia).ToListAsync(ct);
+                _db.BancaMovimientos.RemoveRange(desaparecidas.Where(m => !provisionalesLeidas.Contains(m.ClaveExterna)));
+
                 // Aceptados y descartados siguen en la tabla: tampoco vuelven a entrar.
-                foreach (var m in movimientos.Where(m => existentes.Add(m.Clave)))
+                // Por si el banco ignora la fecha de inicio.
+                foreach (var m in movimientos.Where(m => !(m.Fecha.Date < cuenta.ImportarDesde?.Date) && existentes.Add(m.Clave)))
                 {
                     _db.BancaMovimientos.Add(new BancaMovimientoRecord
                     {
@@ -554,7 +636,8 @@ public sealed class BancaService : IBancaService
                         Descripcion = m.Descripcion,
                         Importe = Math.Abs(m.Importe),
                         EsGasto = m.Importe < 0,
-                        FechaLectura = DateTime.UtcNow
+                        FechaLectura = DateTime.UtcNow,
+                        Provisional = m.Provisional
                     });
                     nuevos++;
                 }
@@ -590,6 +673,23 @@ public sealed class BancaService : IBancaService
         }
 
         await _db.SaveChangesAsync(ct);
+        if (saldoFijado)
+            await _cacheService.RemoveAsync($"list_version:Cuenta:{conexion.UsuarioId}");
+
+        if (conexion.Error is null && !conexion.Caducada
+            && await _db.BancaConfiguraciones.AnyAsync(c => c.UsuarioId == conexion.UsuarioId && c.AutoAceptar, ct))
+        {
+            try
+            {
+                var creados = await AutoAceptarAsync(conexion.UsuarioId, ct);
+                _logger.LogInformation("Conexión {ConexionId}: {Creados} movimientos aceptados automáticamente", conexion.Id, creados);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // La lectura ya está guardada: si falla esto, los movimientos se quedan en la bandeja.
+                _logger.LogWarning(ex, "No se pudieron aceptar automáticamente los movimientos de la conexión {ConexionId}", conexion.Id);
+            }
+        }
         _logger.LogInformation("Conexión {ConexionId} sincronizada en {Ms} ms: {Nuevos} movimientos nuevos",
             conexion.Id, (DateTime.UtcNow - inicio).TotalMilliseconds, nuevos);
         return nuevos;
@@ -625,8 +725,24 @@ public sealed class BancaService : IBancaService
                 join x in _db.BancaConexiones on c.ConexionId equals x.Id
                 where m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && c.CuentaKashId != null
                 orderby m.Fecha descending
-                select new { m.Id, m.Fecha, m.Descripcion, m.Importe, m.EsGasto, CuentaKashId = c.CuentaKashId!.Value, x.Banco })
+                select new { m.Id, m.Fecha, m.Descripcion, m.Importe, m.EsGasto, CuentaKashId = c.CuentaKashId!.Value, x.Banco, m.Provisional })
             .AsNoTracking().ToListAsync(ct);
+        var provisionales = pendientes.Where(p => p.Provisional).Select(p => p.Id.ToString()).ToHashSet();
+
+        // Parejas salida/entrada entre dos cuentas tuyas: mismo importe y como mucho 2 días de diferencia.
+        // ponytail: emparejado voraz O(n²) por la fecha más cercana; la bandeja tiene pocos cientos de filas.
+        var parejas = new Dictionary<string, string>();
+        foreach (var g in pendientes.Where(p => p.EsGasto))
+        {
+            var ingreso = pendientes
+                .Where(i => !i.EsGasto && i.Importe == g.Importe && i.CuentaKashId != g.CuentaKashId
+                    && !parejas.ContainsKey(i.Id.ToString()) && Math.Abs((i.Fecha.Date - g.Fecha.Date).TotalDays) <= DiasParejaTraspaso)
+                .OrderBy(i => Math.Abs((i.Fecha.Date - g.Fecha.Date).TotalDays))
+                .FirstOrDefault();
+            if (ingreso is null) continue;
+            parejas[g.Id.ToString()] = ingreso.Id.ToString();
+            parejas[ingreso.Id.ToString()] = g.Id.ToString();
+        }
 
         var cuentasKash = await NombresCuentasKashAsync(usuarioId, ct);
         var lineas = pendientes
@@ -644,8 +760,129 @@ public sealed class BancaService : IBancaService
         return Result.Success<IReadOnlyList<MovimientoBancoPendiente>>(propuestas
             .Select(p => new MovimientoBancoPendiente(
                 p.Id, bancos[p.Id], p.Fecha, p.Descripcion, p.Importe, p.Tipo, p.CuentaNombre, p.CategoriaNombre,
-                p.ConceptoNombre, p.FormaPagoNombre, p.ProveedorNombre, p.EsDuplicado, p.ReglaAplicada, p.ReglaPatron, p.SugerenciaOrigen))
+                p.ConceptoNombre, p.FormaPagoNombre, p.ProveedorNombre, p.EsDuplicado, p.ReglaAplicada, p.ReglaPatron, p.SugerenciaOrigen,
+                parejas.GetValueOrDefault(p.Id), provisionales.Contains(p.Id)))
             .ToList());
+    }
+
+    /// <summary>
+    /// Acepta una salida y una entrada de dos cuentas vinculadas como un único traspaso (no cuenta como gasto
+    /// ni como ingreso). Cada lado mueve el saldo de su cuenta salvo que ya esté dentro del saldo fijado del banco.
+    /// </summary>
+    public async Task<Result<Guid>> ConfirmarTraspasoAsync(Guid usuarioId, Guid gastoId, Guid ingresoId, CancellationToken ct = default)
+    {
+        var lados = await (
+                from m in _db.BancaMovimientos.AsTracking()
+                join c in _db.BancaCuentas on m.CuentaBancoId equals c.Id
+                where m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente
+                    && (m.Id == gastoId || m.Id == ingresoId) && c.CuentaKashId != null
+                select new { Movimiento = m, KashId = c.CuentaKashId!.Value, c.SaldoFijadoEn })
+            .ToListAsync(ct);
+        var salida = lados.FirstOrDefault(l => l.Movimiento.Id == gastoId && l.Movimiento.EsGasto);
+        var entrada = lados.FirstOrDefault(l => l.Movimiento.Id == ingresoId && !l.Movimiento.EsGasto);
+        if (salida is null || entrada is null) return Result.Failure<Guid>(BancaErrors.NoEncontrado);
+        if (salida.KashId == entrada.KashId || salida.Movimiento.Importe != entrada.Movimiento.Importe)
+            return Result.Failure<Guid>(BancaErrors.NoEsTraspaso);
+
+        var usuario = UsuarioId.CreateFromDatabase(usuarioId);
+        var ids = new[] { CuentaId.CreateFromDatabase(salida.KashId), CuentaId.CreateFromDatabase(entrada.KashId) };
+        var cuentas = await _db.Set<Cuenta>().AsTracking().Where(c => ids.Contains(c.Id) && c.UsuarioId == usuario).ToListAsync(ct);
+        var origen = cuentas.FirstOrDefault(c => c.Id.Value == salida.KashId);
+        var destino = cuentas.FirstOrDefault(c => c.Id.Value == entrada.KashId);
+        if (origen is null || destino is null) return Result.Failure<Guid>(BancaErrors.NoEncontrado);
+
+        var importe = Cantidad.CreateFromDatabase(salida.Movimiento.Importe);
+        var traspaso = Traspaso.Create(origen.Id, destino.Id, importe, FechaRegistro.CreateFromDatabase(salida.Movimiento.Fecha.Date),
+            usuario, new Descripcion(salida.Movimiento.Descripcion));
+        // El saldo se aplica aquí, lado a lado, según la regla del saldo fijado (sin el evento, que movería los dos).
+        traspaso.ClearDomainEvents();
+        if (!(salida.Movimiento.Fecha.Date <= salida.SaldoFijadoEn?.Date)) origen.Retirar(importe);
+        if (!(entrada.Movimiento.Fecha.Date <= entrada.SaldoFijadoEn?.Date)) destino.Depositar(importe);
+
+        _db.Add(traspaso);
+        salida.Movimiento.Estado = BancaMovimientoRecord.EstadoAceptado;
+        entrada.Movimiento.Estado = BancaMovimientoRecord.EstadoAceptado;
+        salida.Movimiento.MovimientoKashId = traspaso.Id.Value;
+        entrada.Movimiento.MovimientoKashId = traspaso.Id.Value;
+        await _db.SaveChangesAsync(ct);
+        await _cacheService.RemoveAsync($"list_version:Traspaso:{usuarioId}");
+        await _cacheService.RemoveAsync($"list_version:Cuenta:{usuarioId}");
+        return Result.Success(traspaso.Id.Value);
+    }
+
+    /// <summary>
+    /// Marca como "emparejados" los pendientes que ya están en Kash: mismo tipo e importe en la cuenta vinculada con
+    /// como mucho 3 días de diferencia (la descripción del banco casi nunca coincide con la apuntada a mano).
+    /// Cada movimiento de Kash se empareja una sola vez; los traspasos cuentan como salida en origen y entrada en destino.
+    /// </summary>
+    public async Task<Result<IReadOnlyList<MovimientoBancoResumen>>> EmparejarPendientesAsync(Guid usuarioId, CancellationToken ct = default)
+    {
+        var pendientes = await (
+                from m in _db.BancaMovimientos.AsTracking()
+                join c in _db.BancaCuentas on m.CuentaBancoId equals c.Id
+                where m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && c.CuentaKashId != null
+                select new { Movimiento = m, KashId = c.CuentaKashId!.Value })
+            .ToListAsync(ct);
+        if (pendientes.Count == 0) return Result.Success<IReadOnlyList<MovimientoBancoResumen>>([]);
+
+        var usuario = UsuarioId.CreateFromDatabase(usuarioId);
+        var ids = pendientes.Select(p => CuentaId.CreateFromDatabase(p.KashId)).Distinct().ToList();
+        var desde = pendientes.Min(p => p.Movimiento.Fecha).Date.AddDays(-DiasEmparejado);
+        var hasta = pendientes.Max(p => p.Movimiento.Fecha).Date.AddDays(DiasEmparejado);
+        var usados = (await _db.BancaMovimientos.AsNoTracking()
+                .Where(m => m.UsuarioId == usuarioId && m.MovimientoKashId != null)
+                .Select(m => new { Id = m.MovimientoKashId!.Value, m.EsGasto }).ToListAsync(ct))
+            .Select(m => (m.Id, m.EsGasto)).ToHashSet();
+
+        // ponytail: las fechas se filtran en memoria (FechaRegistro es un value object sin comparación en SQL);
+        // trae todo el historial de esas cuentas. Si pesa, pasar esta consulta a Dapper con el rango de fechas.
+        var gastos = await _db.Set<Gasto>().AsNoTracking().Where(g => g.UsuarioId == usuario && ids.Contains(g.CuentaId))
+            .Select(g => new { g.Id, g.CuentaId, g.Fecha, g.Importe }).ToListAsync(ct);
+        var ingresos = await _db.Set<Ingreso>().AsNoTracking().Where(i => i.UsuarioId == usuario && ids.Contains(i.CuentaId))
+            .Select(i => new { i.Id, i.CuentaId, i.Fecha, i.Importe }).ToListAsync(ct);
+        var traspasos = await _db.Set<Traspaso>().AsNoTracking()
+            .Where(t => t.UsuarioId == usuario && (ids.Contains(t.CuentaOrigenId) || ids.Contains(t.CuentaDestinoId)))
+            .Select(t => new { t.Id, t.CuentaOrigenId, t.CuentaDestinoId, t.Fecha, t.Importe }).ToListAsync(ct);
+
+        var candidatos = gastos.Select(g => new CandidatoEmparejado(g.Id.Value, true, g.CuentaId.Value, g.Fecha.Valor.Date, g.Importe.Valor))
+            .Concat(ingresos.Select(i => new CandidatoEmparejado(i.Id.Value, false, i.CuentaId.Value, i.Fecha.Valor.Date, i.Importe.Valor)))
+            .Concat(traspasos.Select(t => new CandidatoEmparejado(t.Id.Value, true, t.CuentaOrigenId.Value, t.Fecha.Valor.Date, t.Importe.Valor)))
+            .Concat(traspasos.Select(t => new CandidatoEmparejado(t.Id.Value, false, t.CuentaDestinoId.Value, t.Fecha.Valor.Date, t.Importe.Valor)))
+            .Where(c => c.Fecha >= desde && c.Fecha <= hasta && !usados.Contains((c.Id, c.EsGasto)))
+            .ToList();
+
+        var nombres = await NombresCuentasKashAsync(usuarioId, ct);
+        var emparejados = new List<MovimientoBancoResumen>();
+        foreach (var p in pendientes.OrderBy(p => p.Movimiento.Fecha))
+        {
+            var m = p.Movimiento;
+            var candidato = candidatos
+                .Where(c => c.EsGasto == m.EsGasto && c.CuentaId == p.KashId && c.Importe == m.Importe
+                    && Math.Abs((c.Fecha - m.Fecha.Date).TotalDays) <= DiasEmparejado)
+                .OrderBy(c => Math.Abs((c.Fecha - m.Fecha.Date).TotalDays))
+                .FirstOrDefault();
+            if (candidato is null) continue;
+
+            candidatos.Remove(candidato);
+            m.Estado = BancaMovimientoRecord.EstadoEmparejado;
+            m.MovimientoKashId = candidato.Id;
+            emparejados.Add(new MovimientoBancoResumen(m.Id, m.Fecha, m.Descripcion, m.Importe, m.EsGasto ? "gasto" : "ingreso",
+                nombres.TryGetValue(p.KashId, out var n) ? n.Nombre : ""));
+        }
+
+        if (emparejados.Count > 0) await _db.SaveChangesAsync(ct);
+        return Result.Success<IReadOnlyList<MovimientoBancoResumen>>(emparejados);
+    }
+
+    private sealed record CandidatoEmparejado(Guid Id, bool EsGasto, Guid CuentaId, DateTime Fecha, decimal Importe);
+
+    /// <summary>¿La cuenta de Kash tiene ya gastos, ingresos o traspasos? (= el usuario la lleva a mano).</summary>
+    private async Task<bool> TieneMovimientosAsync(Guid cuentaKashId, CancellationToken ct)
+    {
+        var id = CuentaId.CreateFromDatabase(cuentaKashId);
+        return await _db.Set<Gasto>().AnyAsync(g => g.CuentaId == id, ct)
+            || await _db.Set<Ingreso>().AnyAsync(i => i.CuentaId == id, ct)
+            || await _db.Set<Traspaso>().AnyAsync(t => t.CuentaOrigenId == id || t.CuentaDestinoId == id, ct);
     }
 
     public async Task<Result<ImportarMovimientosResult>> ConfirmarPendientesAsync(
@@ -656,13 +893,19 @@ public sealed class BancaService : IBancaService
             .Where(m => m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && ids.Contains(m.Id))
             .ToDictionaryAsync(m => m.Id, ct);
 
+        // Hasta qué fecha el saldo de cada cuenta de Kash ya incluye los movimientos del banco.
+        var cuentasBanco = await _db.BancaCuentas.AsNoTracking()
+            .Where(c => c.UsuarioId == usuarioId && c.CuentaKashId != null && c.SaldoFijadoEn != null)
+            .ToDictionaryAsync(c => c.Id, c => (KashId: c.CuentaKashId!.Value, FijadoEn: c.SaldoFijadoEn!.Value), ct);
+        var cuentasKash = cuentasBanco.Count > 0 ? await NombresCuentasKashAsync(usuarioId, ct) : [];
+
         int gastos = 0, ingresos = 0, fallidos = 0;
         var errores = new List<MovimientoImportError>();
         var gastoIds = new List<Guid>();
         var ingresoIds = new List<Guid>();
 
-        // Uno a uno con el mismo comando que POST /api/movimientos/confirmar, para saber cuál falla
-        // y marcar como aceptados solo los que se han creado.
+        // Uno a uno, para saber cuál falla y marcar como aceptados solo los que se han creado. Directo con el
+        // creador en bloque (no con el comando): así también funciona en la sincronización en segundo plano.
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
@@ -673,25 +916,184 @@ public sealed class BancaService : IBancaService
                 continue;
             }
 
-            var resultado = await _sender.Send(new ConfirmarMovimientosCommand([item.ComoConfirmar()]), ct);
-            if (resultado.IsFailure || resultado.Value.Fallidos > 0)
+            // Fecha del banco (no la editada) y solo si se queda en la cuenta vinculada: si el usuario lo
+            // lleva a otra cuenta, el saldo fijado de esta no dice nada de aquella.
+            // ponytail: compara por día; un movimiento del mismo día posterior a la lectura del saldo se tomaría
+            // como incluido. Si pasa, "Ajustar al saldo del banco" lo corrige.
+            var saldoYaIncluido = cuentasBanco.TryGetValue(pendiente.CuentaBancoId, out var cb)
+                && pendiente.Fecha.Date <= cb.FijadoEn.Date
+                && cuentasKash.TryGetValue(cb.KashId, out var kash)
+                && string.Equals(kash.Nombre.Trim(), item.CuentaNombre?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+            var resultado = await _bulkCreator.CrearAsync(usuarioId, [new MovimientoACrear(
+                    item.Tipo.Equals("gasto", StringComparison.OrdinalIgnoreCase), item.Importe, item.Fecha, item.Descripcion,
+                    item.CategoriaNombre, item.ConceptoNombre, item.CuentaNombre, item.FormaPagoNombre, item.ProveedorNombre)],
+                ct, aplicarSaldo: !saldoYaIncluido);
+            if (resultado.Fallidos > 0)
             {
                 fallidos++;
-                errores.AddRange(resultado.IsFailure
-                    ? [new MovimientoImportError(i + 1, item.Id.ToString(), resultado.Error.Message)]
-                    : resultado.Value.Errores.Select(e => e with { Linea = i + 1, Contenido = item.Id.ToString() }));
+                errores.AddRange(resultado.Errores.Select(e => e with { Linea = i + 1, Contenido = item.Id.ToString() }));
                 continue;
             }
 
-            gastos += resultado.Value.GastosCreados;
-            ingresos += resultado.Value.IngresosCreados;
-            gastoIds.AddRange(resultado.Value.GastoIds ?? []);
-            ingresoIds.AddRange(resultado.Value.IngresoIds ?? []);
+            gastos += resultado.Gastos;
+            ingresos += resultado.Ingresos;
+            gastoIds.AddRange(resultado.GastoIds ?? []);
+            ingresoIds.AddRange(resultado.IngresoIds ?? []);
             pendiente.Estado = BancaMovimientoRecord.EstadoAceptado;
+            // Así el emparejado no lo toma por un movimiento apuntado a mano.
+            pendiente.MovimientoKashId = (resultado.GastoIds ?? []).Concat(resultado.IngresoIds ?? []).FirstOrDefault();
         }
 
         await _db.SaveChangesAsync(ct);
         return Result.Success(new ImportarMovimientosResult(gastos, ingresos, 0, fallidos, errores, gastoIds, ingresoIds));
+    }
+
+    /// <summary>
+    /// Crea los pendientes claros: los clasifica una regla, no son posibles duplicados, ni parte de un traspaso,
+    /// ni provisionales, ni el usuario deshizo antes su aceptación automática. Devuelve cuántos se han creado.
+    /// </summary>
+    private async Task<int> AutoAceptarAsync(Guid usuarioId, CancellationToken ct)
+    {
+        await EmparejarPendientesAsync(usuarioId, ct);
+        var bandeja = await GetPendientesAsync(usuarioId, ct);
+        if (bandeja.IsFailure || bandeja.Value.Count == 0) return 0;
+
+        var excluidos = (await _db.BancaMovimientos.AsNoTracking()
+                .Where(m => m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && (m.SinAuto || m.Provisional))
+                .Select(m => m.Id).ToListAsync(ct))
+            .ToHashSet();
+        var claros = bandeja.Value
+            .Where(p => p.ReglaAplicada && !p.EsDuplicado && !p.Provisional && p.TraspasoConId is null && !excluidos.Contains(Guid.Parse(p.Id)))
+            .Select(p => new MovimientoBancoConfirmar(Guid.Parse(p.Id), p.Fecha, p.Descripcion, p.Importe, p.Tipo, p.CuentaNombre,
+                p.CategoriaNombre, p.ConceptoNombre, p.FormaPagoNombre, p.ProveedorNombre))
+            .ToList();
+        if (claros.Count == 0) return 0;
+
+        var resultado = await ConfirmarPendientesAsync(usuarioId, claros, ct);
+        var ids = claros.Select(c => c.Id).ToList();
+        await _db.BancaMovimientos
+            .Where(m => ids.Contains(m.Id) && m.Estado == BancaMovimientoRecord.EstadoAceptado)
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.AceptadoAuto, true), ct);
+        return resultado.Value.GastosCreados + resultado.Value.IngresosCreados;
+    }
+
+    public async Task<Result<IReadOnlyList<MovimientoBancoResumen>>> GetAutomaticosAsync(Guid usuarioId, CancellationToken ct = default)
+    {
+        var desde = DateTime.UtcNow.AddDays(-DiasAutomaticosRecientes);
+        var filas = await (
+                from m in _db.BancaMovimientos
+                join c in _db.BancaCuentas on m.CuentaBancoId equals c.Id
+                where m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoAceptado && m.AceptadoAuto && m.FechaLectura >= desde
+                orderby m.Fecha descending
+                select new { m.Id, m.Fecha, m.Descripcion, m.Importe, m.EsGasto, c.CuentaKashId })
+            .AsNoTracking().ToListAsync(ct);
+        var nombres = await NombresCuentasKashAsync(usuarioId, ct);
+        return Result.Success<IReadOnlyList<MovimientoBancoResumen>>(filas
+            .Select(f => new MovimientoBancoResumen(f.Id, f.Fecha, f.Descripcion, f.Importe, f.EsGasto ? "gasto" : "ingreso",
+                f.CuentaKashId is { } k && nombres.TryGetValue(k, out var n) ? n.Nombre : ""))
+            .ToList());
+    }
+
+    public async Task<Result> DeshacerAutomaticoAsync(Guid usuarioId, Guid movimientoBancoId, CancellationToken ct = default)
+    {
+        var registro = await (
+                from m in _db.BancaMovimientos.AsTracking()
+                join c in _db.BancaCuentas on m.CuentaBancoId equals c.Id
+                where m.Id == movimientoBancoId && m.UsuarioId == usuarioId
+                    && m.Estado == BancaMovimientoRecord.EstadoAceptado && m.AceptadoAuto
+                select new { Movimiento = m, c.CuentaKashId, c.SaldoFijadoEn })
+            .FirstOrDefaultAsync(ct);
+        if (registro is null) return Result.Failure(BancaErrors.NoEncontrado);
+        var mov = registro.Movimiento;
+
+        if (mov.MovimientoKashId is { } kashMovimientoId)
+        {
+            var borrado = mov.EsGasto
+                ? await _sender.Send(new DeleteGastoCommand(kashMovimientoId), ct)
+                : await _sender.Send(new DeleteIngresoCommand(kashMovimientoId), ct);
+            // Si el usuario ya lo había borrado, no hay nada que deshacer en Kash.
+            if (borrado.IsFailure && borrado.Error.Type != ErrorType.NotFound) return Result.Failure(borrado.Error);
+
+            // Se creó sin mover el saldo (ya estaba en el del banco) pero el borrado lo ha revertido: se compensa.
+            // ponytail: usa la fecha de saldo fijado actual; si se reajustó después, puede quedar una diferencia
+            // que "Usar el del banco" corrige.
+            if (borrado.IsSuccess && mov.Fecha.Date <= registro.SaldoFijadoEn?.Date && registro.CuentaKashId is { } kashId)
+            {
+                var id = CuentaId.CreateFromDatabase(kashId);
+                var cuenta = await _db.Set<Cuenta>().AsTracking().FirstOrDefaultAsync(c => c.Id == id, ct);
+                if (cuenta is not null)
+                {
+                    var importe = Cantidad.CreateFromDatabase(mov.Importe);
+                    if (mov.EsGasto) cuenta.Retirar(importe); else cuenta.Depositar(importe);
+                }
+            }
+        }
+
+        mov.Estado = BancaMovimientoRecord.EstadoPendiente;
+        mov.AceptadoAuto = false;
+        mov.SinAuto = true;
+        mov.MovimientoKashId = null;
+        await _db.SaveChangesAsync(ct);
+        await _cacheService.RemoveAsync($"list_version:Cuenta:{usuarioId}");
+        return Result.Success();
+    }
+
+    public async Task<Result<IReadOnlyList<Guid>>> GetConfirmadosAsync(Guid usuarioId, CancellationToken ct = default)
+    {
+        var ids = await _db.BancaMovimientos.AsNoTracking()
+            .Where(m => m.UsuarioId == usuarioId && m.MovimientoKashId != null && !m.Provisional
+                && (m.Estado == BancaMovimientoRecord.EstadoAceptado || m.Estado == BancaMovimientoRecord.EstadoEmparejado))
+            .Select(m => m.MovimientoKashId!.Value).Distinct().ToListAsync(ct);
+        return Result.Success<IReadOnlyList<Guid>>(ids);
+    }
+
+    /// <summary>
+    /// Gastos e ingresos de cuentas vinculadas que, pasados 5 días, ningún movimiento del banco confirma. Solo se mira
+    /// desde el primer movimiento leído de esa cuenta (antes no hay con qué comparar) y como mucho 60 días atrás.
+    /// </summary>
+    public async Task<Result<IReadOnlyList<MovimientoBancoResumen>>> GetSinConfirmarAsync(Guid usuarioId, CancellationToken ct = default)
+    {
+        var cobertura = (await (
+                    from m in _db.BancaMovimientos
+                    join c in _db.BancaCuentas on m.CuentaBancoId equals c.Id
+                    where m.UsuarioId == usuarioId && c.CuentaKashId != null
+                    select new { KashId = c.CuentaKashId!.Value, m.Fecha })
+                .AsNoTracking().ToListAsync(ct))
+            .GroupBy(x => x.KashId)
+            .ToDictionary(g => g.Key, g => g.Min(x => x.Fecha).Date);
+        if (cobertura.Count == 0) return Result.Success<IReadOnlyList<MovimientoBancoResumen>>([]);
+
+        var hasta = DateTime.Today.AddDays(-DiasSinConfirmar);
+        var limite = DateTime.Today.AddDays(-DiasRevisionSinConfirmar);
+        var usados = (await _db.BancaMovimientos.AsNoTracking()
+                .Where(m => m.UsuarioId == usuarioId && m.MovimientoKashId != null)
+                .Select(m => m.MovimientoKashId!.Value).ToListAsync(ct))
+            .ToHashSet();
+
+        var usuario = UsuarioId.CreateFromDatabase(usuarioId);
+        var ids = cobertura.Keys.Select(CuentaId.CreateFromDatabase).ToList();
+        // ponytail: fechas filtradas en memoria, como en el emparejado (FechaRegistro no se compara en SQL).
+        var gastos = await _db.Set<Gasto>().AsNoTracking().Where(g => g.UsuarioId == usuario && ids.Contains(g.CuentaId))
+            .Select(g => new { g.Id, g.CuentaId, g.Fecha, g.Importe, g.ConceptoId, g.Descripcion }).ToListAsync(ct);
+        var ingresos = await _db.Set<Ingreso>().AsNoTracking().Where(i => i.UsuarioId == usuario && ids.Contains(i.CuentaId))
+            .Select(i => new { i.Id, i.CuentaId, i.Fecha, i.Importe, i.ConceptoId, i.Descripcion }).ToListAsync(ct);
+
+        var candidatos = gastos.Select(g => (Id: g.Id.Value, EsGasto: true, Cuenta: g.CuentaId.Value, Fecha: g.Fecha.Valor.Date, Importe: g.Importe.Valor, Concepto: g.ConceptoId, Texto: g.Descripcion?._Value))
+            .Concat(ingresos.Select(i => (Id: i.Id.Value, EsGasto: false, Cuenta: i.CuentaId.Value, Fecha: i.Fecha.Valor.Date, Importe: i.Importe.Valor, Concepto: i.ConceptoId, Texto: i.Descripcion?._Value)))
+            .Where(c => c.Fecha <= hasta && c.Fecha >= limite && c.Fecha >= cobertura[c.Cuenta] && !usados.Contains(c.Id))
+            .OrderByDescending(c => c.Fecha)
+            .ToList();
+
+        var conceptoIds = candidatos.Select(c => c.Concepto).Distinct().ToList();
+        var conceptos = await _db.Set<Concepto>().AsNoTracking().Where(c => conceptoIds.Contains(c.Id))
+            .Select(c => new { c.Id, c.Nombre }).ToDictionaryAsync(c => c.Id.Value, c => c.Nombre.Value, ct);
+        var nombres = await NombresCuentasKashAsync(usuarioId, ct);
+        return Result.Success<IReadOnlyList<MovimientoBancoResumen>>(candidatos
+            .Select(c => new MovimientoBancoResumen(c.Id, c.Fecha,
+                conceptos.GetValueOrDefault(c.Concepto.Value) ?? c.Texto ?? "", c.Importe, c.EsGasto ? "gasto" : "ingreso",
+                nombres.TryGetValue(c.Cuenta, out var n) ? n.Nombre : ""))
+            .ToList());
     }
 
     public async Task<Result<int>> DescartarPendientesAsync(Guid usuarioId, IReadOnlyList<Guid> ids, CancellationToken ct = default)
@@ -788,7 +1190,8 @@ public sealed class BancaService : IBancaService
                     return new CuentaBancaria(
                         x.Id, x.Nombre, x.IbanEnmascarado, x.Moneda, x.SaldoBanco,
                         x.FechaSaldo is { } f ? DateTime.SpecifyKind(f, DateTimeKind.Utc) : null,
-                        kash.Nombre is null ? null : x.CuentaKashId, kash.Nombre, kash.Nombre is null ? null : kash.Saldo);
+                        kash.Nombre is null ? null : x.CuentaKashId, kash.Nombre, kash.Nombre is null ? null : kash.Saldo,
+                        x.SaldoFijadoEn is not null);
                 }).ToList(),
                 CalcularProximaSincronizacion(c, ahora)))
             .ToList();

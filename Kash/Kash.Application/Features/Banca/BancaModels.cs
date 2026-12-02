@@ -2,7 +2,7 @@ using Kash.Application.Features.Movimientos.Commands.Import.Models;
 
 namespace Kash.Application.Features.Banca;
 
-public sealed record ConfiguracionBanca(bool Configurada, string? ApplicationId, string? NombreAplicacion, string UrlRetorno);
+public sealed record ConfiguracionBanca(bool Configurada, string? ApplicationId, string? NombreAplicacion, string UrlRetorno, bool AutoAceptar = false);
 
 public sealed record BancoDisponible(string Nombre, string Pais, string? Logo, int? MaxDiasConsentimiento);
 
@@ -29,7 +29,12 @@ public sealed record CuentaBancaria(
     DateTime? FechaSaldo,
     Guid? CuentaKashId,
     string? CuentaKashNombre,
-    decimal? SaldoKash);
+    decimal? SaldoKash,
+    /// <summary>El saldo de Kash ya se fijó con el del banco; si no, una diferencia puede ser historial a revisar.</summary>
+    bool SaldoFijado = false);
+
+/// <summary>Resumen de un movimiento para listas (emparejados, creados automáticamente, sin confirmar por el banco).</summary>
+public sealed record MovimientoBancoResumen(Guid Id, DateTime Fecha, string Descripcion, decimal Importe, string Tipo, string CuentaNombre);
 
 public sealed record SincronizacionEstado(
     string Estado,
@@ -58,7 +63,11 @@ public sealed record MovimientoBancoPendiente(
     bool EsDuplicado,
     bool ReglaAplicada,
     string? ReglaPatron,
-    string? SugerenciaOrigen);
+    string? SugerenciaOrigen,
+    /// <summary>Id del pendiente que forma pareja con este (mismo importe, signo contrario, otra cuenta tuya): un traspaso.</summary>
+    string? TraspasoConId = null,
+    /// <summary>El banco aún no lo ha contabilizado: puede cambiar de importe o desaparecer.</summary>
+    bool Provisional = false);
 
 /// <summary>Los campos de MovimientoConfirmar del importador más el id del pendiente.</summary>
 public sealed record MovimientoBancoConfirmar(

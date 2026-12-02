@@ -57,7 +57,8 @@ public sealed class MovimientoBulkCreator : IMovimientoBulkCreator
     public async Task<BulkCreateResult> CrearAsync(
         Guid usuarioId,
         IReadOnlyList<MovimientoACrear> movimientos,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool aplicarSaldo = true)
     {
         var errores = new List<MovimientoImportError>();
         if (movimientos.Count == 0)
@@ -148,6 +149,8 @@ public sealed class MovimientoBulkCreator : IMovimientoBulkCreator
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         // --- Fase 2: aplicar saldo agregado por cuenta ---
+        if (!aplicarSaldo)
+            saldoPorCuenta.Clear();
         foreach (var (cuentaId, montos) in saldoPorCuenta)
         {
             var cuenta = await _cuentaRepository.GetByIdAsync(cuentaId, cancellationToken);

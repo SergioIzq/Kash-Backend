@@ -8,6 +8,8 @@ public sealed class BancaConfiguracionRecord
     public string? NombreAplicacion { get; set; }
     public string ClavePrivadaCifrada { get; set; } = null!;
     public DateTime FechaActualizacion { get; set; }
+    /// <summary>Crear solos los movimientos claros (encajan con una regla, sin duplicado ni traspaso) al sincronizar.</summary>
+    public bool AutoAceptar { get; set; }
 }
 
 /// <summary>state de un POST /auth en curso (protección CSRF): caduca a los 15 minutos.</summary>
@@ -63,6 +65,13 @@ public sealed class BancaCuentaRecord
     public DateTime? FechaSaldo { get; set; }
     /// <summary>Cuenta de Kash vinculada; solo los movimientos de cuentas vinculadas pasan a la bandeja.</summary>
     public Guid? CuentaKashId { get; set; }
+    /// <summary>
+    /// Fecha del saldo del banco con el que se fijó el saldo de la cuenta de Kash (null = aún no se ha fijado:
+    /// se fija en la siguiente lectura). Los movimientos con fecha hasta ese día ya están dentro de ese saldo.
+    /// </summary>
+    public DateTime? SaldoFijadoEn { get; set; }
+    /// <summary>Los movimientos anteriores a esta fecha no pasan a la bandeja (null = los últimos 90 días).</summary>
+    public DateTime? ImportarDesde { get; set; }
     /// <summary>Última lectura de movimientos de esta cuenta (null = nunca: se leen los últimos 90 días).</summary>
     public DateTime? UltimaLectura { get; set; }
 }
@@ -87,8 +96,18 @@ public sealed class BancaMovimientoRecord
     /// <summary>"pendiente" · "aceptado" · "descartado".</summary>
     public string Estado { get; set; } = EstadoPendiente;
     public DateTime FechaLectura { get; set; }
+    /// <summary>Gasto, ingreso o traspaso de Kash que corresponde a este movimiento (creado desde él o ya registrado).</summary>
+    public Guid? MovimientoKashId { get; set; }
+    /// <summary>Lo creó la aceptación automática (se enseña aparte y se puede deshacer).</summary>
+    public bool AceptadoAuto { get; set; }
+    /// <summary>El usuario deshizo su aceptación automática: ya no se acepta solo.</summary>
+    public bool SinAuto { get; set; }
+    /// <summary>El banco aún no lo ha contabilizado (PDNG): puede cambiar o desaparecer.</summary>
+    public bool Provisional { get; set; }
 
     public const string EstadoPendiente = "pendiente";
+    /// <summary>Ya estaba registrado en Kash (mismo importe y tipo, ±3 días): no se crea de nuevo.</summary>
+    public const string EstadoEmparejado = "emparejado";
     public const string EstadoAceptado = "aceptado";
     public const string EstadoDescartado = "descartado";
 }

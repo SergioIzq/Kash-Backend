@@ -34,6 +34,14 @@ public static class BancaErrors
         "Banca.SincronizacionNoDisponible", "Sincronización no disponible",
         "No se pudo poner la sincronización en cola. Inténtalo de nuevo más tarde.", ErrorType.Failure);
 
+    public static readonly Error NoEsTraspaso = new(
+        "Banca.NoEsTraspaso", "No es un traspaso",
+        "Un traspaso necesita una salida y una entrada del mismo importe en dos cuentas distintas.", ErrorType.Validation);
+
+    public static readonly Error SinSaldoBanco = new(
+        "Banca.SinSaldoBanco", "Sin saldo del banco",
+        "Vincula la cuenta a una de Kash y sincroniza para conocer su saldo en el banco.", ErrorType.Validation);
+
     public static readonly Error ConexionCaducada = new(
         "Banca.ConexionCaducada", "Conexión caducada",
         "El consentimiento con el banco ha caducado. Vuelve a conectar el banco.", ErrorType.Validation);

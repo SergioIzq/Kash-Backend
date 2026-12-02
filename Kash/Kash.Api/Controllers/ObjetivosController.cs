@@ -27,7 +27,7 @@ public class ObjetivosController : AbsController
     public async Task<IActionResult> Create([FromBody] ObjetivoAhorroRequest request)
     {
         if (RequireCurrentUserId(out var usuarioId) is { } unauthorized) return unauthorized;
-        var command = new CrearObjetivoAhorroCommand(request.Nombre, request.ImporteObjetivo, request.ImporteAhorrado, request.FechaLimite) { UsuarioId = usuarioId };
+        var command = new CrearObjetivoAhorroCommand(request.Nombre, request.ImporteObjetivo, request.ImporteAhorrado, request.FechaLimite, request.CuentaId) { UsuarioId = usuarioId };
         return await SendAndHandleAsync(command);
     }
 
@@ -35,7 +35,7 @@ public class ObjetivosController : AbsController
     public async Task<IActionResult> Update(Guid id, [FromBody] ObjetivoAhorroRequest request)
     {
         if (RequireCurrentUserId(out var usuarioId) is { } unauthorized) return unauthorized;
-        var command = new ActualizarObjetivoAhorroCommand(id, request.Nombre, request.ImporteObjetivo, request.ImporteAhorrado, request.FechaLimite) { UsuarioId = usuarioId };
+        var command = new ActualizarObjetivoAhorroCommand(id, request.Nombre, request.ImporteObjetivo, request.ImporteAhorrado, request.FechaLimite, request.CuentaId) { UsuarioId = usuarioId };
         return await SendAndHandleAsync(command);
     }
 
@@ -54,6 +54,6 @@ public class ObjetivosController : AbsController
     }
 }
 
-public record ObjetivoAhorroRequest(string Nombre, decimal ImporteObjetivo, decimal ImporteAhorrado, DateTime? FechaLimite);
+public record ObjetivoAhorroRequest(string Nombre, decimal ImporteObjetivo, decimal ImporteAhorrado, DateTime? FechaLimite, Guid? CuentaId = null);
 
 public record AportarObjetivoRequest(decimal Importe);

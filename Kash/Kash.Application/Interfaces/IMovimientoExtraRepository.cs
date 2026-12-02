@@ -34,10 +34,10 @@ public interface IObjetivoAhorroRepository
 {
     Task<IReadOnlyList<ObjetivoAhorroDto>> GetByUsuarioAsync(Guid usuarioId, CancellationToken cancellationToken = default);
 
-    Task<Guid> CrearAsync(Guid usuarioId, string nombre, decimal importeObjetivo, decimal importeAhorrado, DateTime? fechaLimite, CancellationToken cancellationToken = default);
+    Task<Guid> CrearAsync(Guid usuarioId, string nombre, decimal importeObjetivo, decimal importeAhorrado, DateTime? fechaLimite, Guid? cuentaId, CancellationToken cancellationToken = default);
 
     /// <summary>False si el objetivo no existe o no es del usuario.</summary>
-    Task<bool> ActualizarAsync(Guid usuarioId, Guid id, string nombre, decimal importeObjetivo, decimal importeAhorrado, DateTime? fechaLimite, CancellationToken cancellationToken = default);
+    Task<bool> ActualizarAsync(Guid usuarioId, Guid id, string nombre, decimal importeObjetivo, decimal importeAhorrado, DateTime? fechaLimite, Guid? cuentaId, CancellationToken cancellationToken = default);
 
     /// <summary>Suma (o resta, si es negativo) al importe ahorrado sin bajar de cero.</summary>
     Task<bool> AportarAsync(Guid usuarioId, Guid id, decimal importe, CancellationToken cancellationToken = default);
