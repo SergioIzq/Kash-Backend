@@ -110,8 +110,17 @@ public sealed class EnableBankingClient(HttpClient http) : IEnableBankingClient
 
             foreach (var t in json?["transactions"]?.AsArray() ?? [])
             {
-                if (t is null || (t["status"]?.GetValue<string>() ?? "BOOK") != "BOOK") continue; // solo contabilizados
-                if (Mapear(t, cuentaUid) is { } movimiento) movimientos.Add(movimiento);
+                if (t is null) continue;
+                // Contabilizados y pendientes de contabilizar (estos entran como provisionales y se sustituyen después).
+                var estado = t["status"]?.GetValue<string>() ?? "BOOK";
+                if (estado is not ("BOOK" or "PDNG") || Mapear(t, cuentaUid) is not { } movimiento) continue;
+                if (estado == "PDNG")
+                {
+                    // Clave distinta: el mismo id puede volver ya contabilizado y debe entrar como otro movimiento.
+                    var clave = "p:" + movimiento.Clave;
+                    movimiento = movimiento with { Clave = clave.Length > 200 ? clave[..200] : clave, Provisional = true };
+                }
+                movimientos.Add(movimiento);
             }
 
             continuacion = json?["continuation_key"]?.GetValue<string>();

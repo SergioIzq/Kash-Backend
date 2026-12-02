@@ -46,7 +46,7 @@ public sealed class ConfirmarMovimientosCommandHandler
                 ProveedorNombre: m.ProveedorNombre))
             .ToList();
 
-        var resultado = await _bulkCreator.CrearAsync(usuarioId.Value, movimientos, cancellationToken);
+        var resultado = await _bulkCreator.CrearAsync(usuarioId.Value, movimientos, cancellationToken, aplicarSaldo: !request.SaldoYaIncluido);
 
         return Result.Success(new ImportarMovimientosResult(
             resultado.Gastos, resultado.Ingresos, 0, resultado.Fallidos, resultado.Errores,

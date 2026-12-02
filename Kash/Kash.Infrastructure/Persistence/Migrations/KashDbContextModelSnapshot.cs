@@ -1113,6 +1113,10 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(100)")
                         .HasColumnName("application_id");
 
+                    b.Property<bool>("AutoAceptar")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("auto_aceptar");
+
                     b.Property<string>("ClavePrivadaCifrada")
                         .IsRequired()
                         .HasColumnType("text")
@@ -1162,6 +1166,10 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(50)")
                         .HasColumnName("iban_enmascarado");
 
+                    b.Property<DateTime?>("ImportarDesde")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("importar_desde");
+
                     b.Property<string>("Moneda")
                         .HasMaxLength(3)
                         .HasColumnType("varchar(3)")
@@ -1175,6 +1183,10 @@ namespace Kash.Infrastructure.Persistence.Migrations
                     b.Property<decimal?>("SaldoBanco")
                         .HasColumnType("decimal(18,2)")
                         .HasColumnName("saldo_banco");
+
+                    b.Property<DateTime?>("SaldoFijadoEn")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("saldo_fijado_en");
 
                     b.Property<DateTime?>("UltimaLectura")
                         .HasColumnType("datetime(6)")
@@ -1203,6 +1215,10 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("binary(16)")
                         .HasColumnName("id");
+
+                    b.Property<bool>("AceptadoAuto")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("aceptado_auto");
 
                     b.Property<string>("ClaveExterna")
                         .IsRequired()
@@ -1241,6 +1257,18 @@ namespace Kash.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("Importe")
                         .HasColumnType("decimal(18,2)")
                         .HasColumnName("importe");
+
+                    b.Property<Guid?>("MovimientoKashId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_movimiento_kash");
+
+                    b.Property<bool>("Provisional")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("provisional");
+
+                    b.Property<bool>("SinAuto")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("sin_auto");
 
                     b.Property<Guid>("UsuarioId")
                         .HasColumnType("binary(16)")
@@ -1354,6 +1382,10 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("binary(16)")
                         .HasColumnName("id");
+
+                    b.Property<Guid?>("CuentaId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_cuenta");
 
                     b.Property<DateTime>("FechaCreacion")
                         .ValueGeneratedOnAdd()

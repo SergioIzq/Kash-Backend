@@ -1,4 +1,5 @@
 ﻿using Kash.Application.Features.Movimientos.Commands.Confirm;
+using Kash.Application.Features.Movimientos.Commands.Deshacer;
 using Kash.Application.Features.Movimientos.Commands.Import;
 using Kash.Application.Features.Movimientos.Commands.Import.Models;
 using Kash.Application.Features.Movimientos.Commands.Preview;
@@ -51,9 +52,18 @@ public class MovimientosController : AbsController
         if (request?.Movimientos is null || request.Movimientos.Count == 0)
             return BadRequest(Result.Failure(Error.Validation("No hay movimientos que confirmar.")));
 
-        var command = new ConfirmarMovimientosCommand(request.Movimientos);
+        var command = new ConfirmarMovimientosCommand(request.Movimientos, request.SaldoYaIncluido);
         return await SendAndHandleAsync(command);
     }
+
+    /// <summary>
+    /// POST /api/movimientos/deshacer-importacion
+    /// Borra lo recién importado. Si se importó con el saldo ya incluido, el saldo no se mueve.
+    /// </summary>
+    [HttpPost("deshacer-importacion")]
+    public async Task<IActionResult> DeshacerImportacion([FromBody] DeshacerImportacionRequest request)
+        => await SendAndHandleAsync(new DeshacerImportacionCommand(
+            request?.GastoIds ?? [], request?.IngresoIds ?? [], request?.SaldoYaIncluido ?? false));
 
     /// <summary>
     /// POST /api/movimientos/importar
@@ -105,4 +115,7 @@ public class MovimientosController : AbsController
 }
 
 /// <summary>Body de POST /api/movimientos/confirmar.</summary>
-public record ConfirmarMovimientosRequest(List<MovimientoConfirmarDto> Movimientos);
+public record ConfirmarMovimientosRequest(List<MovimientoConfirmarDto> Movimientos, bool SaldoYaIncluido = false);
+
+/// <summary>Body de POST /api/movimientos/deshacer-importacion.</summary>
+public record DeshacerImportacionRequest(List<Guid>? GastoIds, List<Guid>? IngresoIds, bool SaldoYaIncluido = false);

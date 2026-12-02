@@ -1,4 +1,5 @@
 using Kash.Application.Features.Gastos.Commands;
+using Kash.Application.Features.Movimientos.Commands.Deshacer;
 using Kash.Application.Features.Papelera;
 using Kash.Application.Features.Traspasos.Commands;
 using Kash.Application.Interfaces;
@@ -195,6 +196,21 @@ public sealed class PapeleraTests : IAsyncLifetime
         Assert.Equal(new[] { activo, reciente }.Order(), quedan.Select(id => id.Value).Order());
         Assert.Equal(reciente, (await db.MovimientosExtra.SingleAsync()).MovimientoId);
         Assert.Equal(["ticket-antiguo.jpg"], _ficheros.Borrados);
+    }
+
+    [Theory]
+    [InlineData(false, 100)] // importación normal: deshacer devuelve el saldo previo
+    [InlineData(true, 75)]   // el saldo ya incluía lo importado: deshacer no lo mueve
+    public async Task Deshacer_importacion_respeta_si_el_saldo_ya_incluia_los_movimientos(bool saldoYaIncluido, decimal esperado)
+    {
+        var cuenta = await CrearCuenta(100);
+        var gasto = await CrearGasto(cuenta, 25);
+        var ajeno = await CrearGasto(cuenta, 5, usuario: Guid.NewGuid());
+
+        var r = await Enviar(new DeshacerImportacionCommand([gasto, ajeno], [], saldoYaIncluido));
+
+        Assert.Equal((1, 1), (r.Value.Borrados, r.Value.Fallidos));
+        Assert.Equal(esperado - 5, await Saldo(cuenta));
     }
 
     // ---------- Helpers ----------

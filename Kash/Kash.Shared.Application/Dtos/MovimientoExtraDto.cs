@@ -48,5 +48,8 @@ namespace Kash.Shared.Application.Dtos
         public decimal ImporteAhorrado { get; init; }
         public DateTime? FechaLimite { get; init; }
         public DateTime FechaCreacion { get; init; }
+        /// <summary>Cuenta ligada: ImporteAhorrado es su saldo.</summary>
+        public Guid? CuentaId { get; init; }
+        public string? CuentaNombre { get; init; }
     }
 }

@@ -34,7 +34,7 @@ public sealed class GetObjetivosAhorroQueryHandler : IRequestHandler<GetObjetivo
         => Result.Success(await _repository.GetByUsuarioAsync(request.UsuarioId, cancellationToken));
 }
 
-public sealed record CrearObjetivoAhorroCommand(string Nombre, decimal ImporteObjetivo, decimal ImporteAhorrado, DateTime? FechaLimite) : IRequest<Result<Guid>>
+public sealed record CrearObjetivoAhorroCommand(string Nombre, decimal ImporteObjetivo, decimal ImporteAhorrado, DateTime? FechaLimite, Guid? CuentaId = null) : IRequest<Result<Guid>>
 {
     public Guid UsuarioId { get; init; }
 }
@@ -50,12 +50,12 @@ public sealed class CrearObjetivoAhorroCommandHandler : IRequestHandler<CrearObj
         var error = ReglasObjetivo.Validar(request.Nombre, request.ImporteObjetivo, request.ImporteAhorrado);
         if (error is not null) return Result.Failure<Guid>(error);
 
-        var id = await _repository.CrearAsync(request.UsuarioId, request.Nombre.Trim(), request.ImporteObjetivo, request.ImporteAhorrado, request.FechaLimite?.Date, cancellationToken);
+        var id = await _repository.CrearAsync(request.UsuarioId, request.Nombre.Trim(), request.ImporteObjetivo, request.ImporteAhorrado, request.FechaLimite?.Date, request.CuentaId, cancellationToken);
         return Result.Success(id);
     }
 }
 
-public sealed record ActualizarObjetivoAhorroCommand(Guid Id, string Nombre, decimal ImporteObjetivo, decimal ImporteAhorrado, DateTime? FechaLimite) : IRequest<Result<bool>>
+public sealed record ActualizarObjetivoAhorroCommand(Guid Id, string Nombre, decimal ImporteObjetivo, decimal ImporteAhorrado, DateTime? FechaLimite, Guid? CuentaId = null) : IRequest<Result<bool>>
 {
     public Guid UsuarioId { get; init; }
 }
@@ -71,7 +71,7 @@ public sealed class ActualizarObjetivoAhorroCommandHandler : IRequestHandler<Act
         var error = ReglasObjetivo.Validar(request.Nombre, request.ImporteObjetivo, request.ImporteAhorrado);
         if (error is not null) return Result.Failure<bool>(error);
 
-        var ok = await _repository.ActualizarAsync(request.UsuarioId, request.Id, request.Nombre.Trim(), request.ImporteObjetivo, request.ImporteAhorrado, request.FechaLimite?.Date, cancellationToken);
+        var ok = await _repository.ActualizarAsync(request.UsuarioId, request.Id, request.Nombre.Trim(), request.ImporteObjetivo, request.ImporteAhorrado, request.FechaLimite?.Date, request.CuentaId, cancellationToken);
         return ok ? Result.Success(true) : Result.Failure<bool>(Error.NotFound("Objetivo no encontrado."));
     }
 }

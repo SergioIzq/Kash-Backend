@@ -9,4 +9,6 @@ public sealed class ObjetivoAhorroRecord
     public decimal ImporteAhorrado { get; set; }
     public DateTime? FechaLimite { get; set; }
     public DateTime FechaCreacion { get; set; }
+    /// <summary>Cuenta de ahorro ligada: el progreso es su saldo (y no se aporta a mano).</summary>
+    public Guid? CuentaId { get; set; }
 }

@@ -25,6 +25,9 @@ public sealed class ObjetivoAhorroConfiguration : IEntityTypeConfiguration<Objet
         builder.Property(record => record.ImporteObjetivo)
             .HasColumnName("importe_objetivo")
             .HasColumnType("decimal(18,2)");
+        builder.Property(record => record.CuentaId)
+            .HasColumnName("id_cuenta")
+            .HasColumnType("binary(16)");
         builder.Property(record => record.ImporteAhorrado)
             .HasColumnName("importe_ahorrado")
             .HasColumnType("decimal(18,2)")

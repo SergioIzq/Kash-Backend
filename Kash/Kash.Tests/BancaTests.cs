@@ -18,6 +18,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SergioIzq.Application.Kernel.Interfaces;
+using SergioIzq.Infrastructure.Kernel.DependencyInjection;
+using SergioIzq.Infrastructure.Kernel.Persistence;
 using Xunit;
 
 namespace Kash.Tests;
@@ -33,6 +35,7 @@ public sealed class BancaTests : IAsyncLifetime
     private readonly EnableBankingFalso _banco = new();
     private readonly CreadorFalso _creador = new();
     private readonly BackgroundJobFalso _backgroundJobs = new();
+    private readonly ReglasFalsas _reglas = new();
     private ServiceProvider _sp = null!;
 
     public async Task InitializeAsync()
@@ -45,16 +48,22 @@ public sealed class BancaTests : IAsyncLifetime
         // Igual que en producción (DependencyInjection): NoTracking por defecto fuera de Development.
         services.AddDbContext<KashDbContext>(o => o.UseSqlite(_conexion)
             .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking));
+        // Antes que los dobles: el escaneo de repositorios registra los reales y estos lo sustituyen.
+        services.AddScoped<DbContext>(sp => sp.GetRequiredService<KashDbContext>());
+        services.AddKernelUnitOfWork();
+        services.AddKernelRepositories(typeof(BancaService).Assembly);
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton<IEnableBankingClient>(_banco);
         services.AddSingleton<IBackgroundJobClient>(_backgroundJobs);
         services.AddSingleton<IMovimientoBulkCreator>(_creador);
         services.AddSingleton<IMovimientoDuplicadoChecker, SinDuplicados>();
-        services.AddSingleton<IReglaCategorizacionReadRepository, SinReglas>();
+        services.AddSingleton<IReglaCategorizacionReadRepository>(_reglas);
         services.AddScoped<IClasificadorMovimientos, ClasificadorMovimientosService>();
         services.AddScoped<PropuestaMovimientos>();
         services.AddScoped<IUserContext>(_ => new UsuarioFijo(Usuario));
         services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblyContaining<PropuestaMovimientos>());
+        services.AddDistributedMemoryCache();
+        services.AddKernelCache();
         services.AddScoped<BancaService>();
         _sp = services.BuildServiceProvider();
 
@@ -238,6 +247,228 @@ public sealed class BancaTests : IAsyncLifetime
         Assert.Empty((await Banca(s => s.GetPendientesAsync(Usuario))).Value); // aceptados: tampoco vuelven
     }
 
+    // ---------- Saldo ----------
+
+    [Fact]
+    public async Task La_primera_lectura_tras_vincular_pone_el_saldo_de_Kash_igual_al_del_banco()
+    {
+        await ConectarYVincular(); // la cuenta de Kash se creó con 1500
+
+        var cuenta = (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single().Cuentas[0];
+
+        Assert.Equal((1523.40m, 1523.40m), (cuenta.SaldoBanco, cuenta.SaldoKash));
+    }
+
+    [Fact]
+    public async Task Solo_mueven_el_saldo_los_pendientes_posteriores_al_saldo_fijado()
+    {
+        var (_, cuentaBancoId) = await ConectarYVincular();
+        await FijarSaldoEn(cuentaBancoId, DateTime.Today.AddDays(-1)); // nómina (ayer) dentro; Mercadona (hoy) fuera
+        var pendientes = (await Banca(s => s.GetPendientesAsync(Usuario))).Value;
+
+        await Banca(s => s.ConfirmarPendientesAsync(Usuario, pendientes.Select(Confirmar).ToList()));
+
+        Assert.Equal(["COMPRA MERCADONA", "NOMINA EMPRESA"], _creador.Creados.Select(c => c.Descripcion));
+        Assert.Equal([true, false], _creador.AplicarSaldo);
+    }
+
+    [Fact]
+    public async Task Un_pendiente_llevado_a_otra_cuenta_mueve_su_saldo_aunque_sea_antiguo()
+    {
+        await ConectarYVincular();
+        await CrearCuentaKash(Usuario, "Otra");
+        var nomina = (await Banca(s => s.GetPendientesAsync(Usuario))).Value[1];
+
+        await Banca(s => s.ConfirmarPendientesAsync(Usuario, [Confirmar(nomina) with { CuentaNombre = "Otra" }]));
+
+        Assert.Equal([true], _creador.AplicarSaldo);
+    }
+
+    [Fact]
+    public async Task Ajustar_saldo_pone_el_de_Kash_igual_al_ultimo_del_banco()
+    {
+        var (_, cuentaBancoId) = await ConectarYVincular();
+        await using (var scope = _sp.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<KashDbContext>().BancaCuentas.Where(c => c.Id == cuentaBancoId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.SaldoBanco, -12.5m)); // descubierto
+
+        Assert.True((await Banca(s => s.AjustarSaldoAsync(Usuario, cuentaBancoId))).IsSuccess);
+
+        Assert.Equal(-12.5m, (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single().Cuentas[0].SaldoKash);
+        Assert.Equal("General.NotFound", (await Banca(s => s.AjustarSaldoAsync(Otro, cuentaBancoId))).Error.Code);
+        await Banca(s => s.VincularCuentaAsync(Usuario, cuentaBancoId, null));
+        Assert.Equal("Banca.SinSaldoBanco", (await Banca(s => s.AjustarSaldoAsync(Usuario, cuentaBancoId))).Error.Code);
+    }
+
+    // ---------- Usuarios que ya llevaban sus cuentas ----------
+
+    [Fact]
+    public async Task Lo_que_ya_estaba_apuntado_a_mano_se_empareja_y_no_vuelve_a_la_bandeja()
+    {
+        await ConectarYVincular();
+        var cuenta = await CuentaKashVinculada();
+        await CrearGastoKash(cuenta, 23.45m, DateTime.Today.AddDays(-2)); // "Mercadona" apuntado a mano, otra fecha y texto
+
+        var emparejados = (await Banca(s => s.EmparejarPendientesAsync(Usuario))).Value;
+
+        Assert.Equal(["COMPRA MERCADONA"], emparejados.Select(e => e.Descripcion));
+        Assert.Equal(["NOMINA EMPRESA"], (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Select(p => p.Descripcion));
+        Assert.Empty((await Banca(s => s.EmparejarPendientesAsync(Usuario))).Value); // el gasto ya está usado
+    }
+
+    [Fact]
+    public async Task Un_traspaso_apuntado_a_mano_empareja_la_salida_del_banco()
+    {
+        await ConectarYVincular();
+        var cuenta = await CuentaKashVinculada();
+        var ahorro = await CrearCuentaKash(Usuario, "Ahorro");
+        await using (var scope = _sp.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+            db.Add(Traspaso.Create(CuentaId.CreateFromDatabase(cuenta), CuentaId.CreateFromDatabase(ahorro), Cantidad.CreateFromDatabase(23.45m),
+                FechaRegistro.CreateFromDatabase(DateTime.Today), UsuarioId.CreateFromDatabase(Usuario), null));
+            await db.SaveChangesAsync();
+        }
+
+        var emparejados = (await Banca(s => s.EmparejarPendientesAsync(Usuario))).Value;
+
+        Assert.Equal(["COMPRA MERCADONA"], emparejados.Select(e => e.Descripcion));
+    }
+
+    [Fact]
+    public async Task Vincular_una_cuenta_con_historial_no_pisa_su_saldo_e_importa_solo_desde_hoy()
+    {
+        await ConectarYVincular(prepararCuenta: id => CrearGastoKash(id, 10m, DateTime.Today.AddDays(-30)));
+
+        var cuenta = (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single().Cuentas[0];
+
+        Assert.False(cuenta.SaldoFijado);
+        Assert.NotEqual(1523.40m, cuenta.SaldoKash);
+        // La nómina es de ayer: anterior a "importar desde" (hoy), no entra.
+        Assert.Equal(["COMPRA MERCADONA"], (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Select(p => p.Descripcion));
+    }
+
+    // ---------- Aceptación automática ----------
+
+    [Fact]
+    public async Task Con_auto_aceptar_lo_que_encaja_con_una_regla_se_crea_solo_y_se_puede_deshacer()
+    {
+        _reglas.Reglas.Add(new ReglaCategorizacionDto { Id = Guid.NewGuid(), Patron = "mercadona", Tipo = "gasto", CategoriaNombre = "Alimentación", Activo = true });
+        var (conexionId, _) = await ConectarYVincular(prepararCuenta: async _ => Assert.True((await Banca(s => s.SetAutoAceptarAsync(Usuario, true))).IsSuccess));
+
+        Assert.Equal(["COMPRA MERCADONA"], _creador.Creados.Select(c => c.Descripcion));
+        Assert.Equal(["NOMINA EMPRESA"], (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Select(p => p.Descripcion));
+        var automatico = (await Banca(s => s.GetAutomaticosAsync(Usuario))).Value.Single();
+        Assert.Equal(("COMPRA MERCADONA", "gasto", "Mi cuenta"), (automatico.Descripcion, automatico.Tipo, automatico.CuentaNombre));
+        Assert.True((await Banca(s => s.GetConfiguracionAsync(Usuario))).Value.AutoAceptar);
+
+        Assert.True((await Banca(s => s.DeshacerAutomaticoAsync(Usuario, automatico.Id))).IsSuccess);
+        await PermitirSincronizarYa(conexionId);
+        await Banca(s => s.SincronizarTodasAsync());
+
+        // Vuelve a la bandeja y ya no se acepta solo.
+        Assert.Single(_creador.Creados);
+        Assert.Empty((await Banca(s => s.GetAutomaticosAsync(Usuario))).Value);
+        Assert.Contains("COMPRA MERCADONA", (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Select(p => p.Descripcion));
+    }
+
+    [Fact]
+    public async Task Sin_auto_aceptar_nada_se_crea_solo()
+    {
+        _reglas.Reglas.Add(new ReglaCategorizacionDto { Id = Guid.NewGuid(), Patron = "mercadona", Tipo = "gasto", CategoriaNombre = "Alimentación", Activo = true });
+
+        await ConectarYVincular();
+
+        Assert.Empty(_creador.Creados);
+        Assert.Equal(2, (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Count);
+    }
+
+    // ---------- Confirmado por el banco ----------
+
+    [Fact]
+    public async Task Lo_apuntado_a_mano_que_el_banco_no_trae_se_avisa_y_lo_emparejado_queda_confirmado()
+    {
+        var (_, cuentaBancoId) = await ConectarYVincular();
+        var cuenta = await CuentaKashVinculada();
+        await CrearMovimientoBanco(cuentaBancoId, DateTime.Today.AddDays(-20)); // el banco cubre desde hace 20 días
+        var sinBanco = await CrearGastoKash(cuenta, 7.5m, DateTime.Today.AddDays(-10));
+        await CrearGastoKash(cuenta, 3m, DateTime.Today.AddDays(-2));            // reciente: aún puede llegar
+        await CrearGastoKash(cuenta, 9m, DateTime.Today.AddDays(-40));           // anterior a lo que cubre el banco
+        var mercadona = await CrearGastoKash(cuenta, 23.45m, DateTime.Today.AddDays(-1));
+        await Banca(s => s.EmparejarPendientesAsync(Usuario));
+
+        var sinConfirmar = (await Banca(s => s.GetSinConfirmarAsync(Usuario))).Value;
+
+        Assert.Equal([sinBanco], sinConfirmar.Select(m => m.Id));
+        Assert.Equal([mercadona], (await Banca(s => s.GetConfirmadosAsync(Usuario))).Value);
+    }
+
+    // ---------- Pendientes de contabilizar ----------
+
+    [Fact]
+    public async Task Un_provisional_entra_marcado_y_se_quita_cuando_el_banco_lo_contabiliza()
+    {
+        _banco.Extra.Add(new("p:tx-3", DateTime.Today, -10m, "PAGO TARJETA", Provisional: true));
+        var (conexionId, _) = await ConectarYVincular();
+        Assert.True((await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion == "PAGO TARJETA").Provisional);
+
+        _banco.Extra.Clear();
+        _banco.Extra.Add(new("tx-3", DateTime.Today, -10m, "PAGO TARJETA"));
+        await PermitirSincronizarYa(conexionId);
+        await Banca(s => s.SincronizarTodasAsync());
+
+        var pago = (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion == "PAGO TARJETA");
+        Assert.False(pago.Provisional);
+    }
+
+    // ---------- Traspasos entre cuentas propias ----------
+
+    [Fact]
+    public async Task Una_salida_y_una_entrada_del_mismo_importe_en_otra_cuenta_se_proponen_como_traspaso()
+    {
+        var (conexionId, _) = await ConectarYVincular();
+        var entrada = await CrearEntradaEnOtraCuenta(conexionId, 23.45m, DateTime.Today.AddDays(-1));
+
+        var pendientes = (await Banca(s => s.GetPendientesAsync(Usuario))).Value;
+
+        var mercadona = pendientes.Single(p => p.Descripcion == "COMPRA MERCADONA");
+        Assert.Equal(entrada.ToString(), mercadona.TraspasoConId);
+        Assert.Equal(mercadona.Id, pendientes.Single(p => p.Id == entrada.ToString()).TraspasoConId);
+        Assert.Null(pendientes.Single(p => p.Descripcion == "NOMINA EMPRESA").TraspasoConId); // 1500 no tiene pareja
+    }
+
+    [Fact]
+    public async Task Confirmar_traspaso_crea_uno_solo_y_cada_lado_respeta_el_saldo_fijado()
+    {
+        var (conexionId, _) = await ConectarYVincular(); // "Mi cuenta": saldo fijado hoy con el del banco
+        var entrada = await CrearEntradaEnOtraCuenta(conexionId, 23.45m, DateTime.Today); // "Ahorro": 1500, sin fijar
+        var salida = Guid.Parse((await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion == "COMPRA MERCADONA").Id);
+
+        var r = await Banca(s => s.ConfirmarTraspasoAsync(Usuario, salida, entrada));
+
+        Assert.True(r.IsSuccess);
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        var traspaso = await db.Set<Traspaso>().SingleAsync();
+        Assert.Equal(23.45m, traspaso.Importe.Valor);
+        var saldos = await db.Set<Cuenta>().ToDictionaryAsync(c => c.Nombre.Value, c => c.Saldo.Valor);
+        Assert.Equal(1523.40m, saldos["Mi cuenta"]); // la salida ya estaba dentro del saldo del banco
+        Assert.Equal(1523.45m, saldos["Ahorro"]);     // la entrada no: suma
+        Assert.Empty(_creador.Creados); // ni gasto ni ingreso
+        Assert.Equal(["NOMINA EMPRESA"], (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Select(p => p.Descripcion));
+    }
+
+    [Fact]
+    public async Task Confirmar_traspaso_con_importes_distintos_se_rechaza()
+    {
+        var (conexionId, _) = await ConectarYVincular();
+        var entrada = await CrearEntradaEnOtraCuenta(conexionId, 99m, DateTime.Today);
+        var salida = Guid.Parse((await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion == "COMPRA MERCADONA").Id);
+
+        Assert.Equal("Banca.NoEsTraspaso", (await Banca(s => s.ConfirmarTraspasoAsync(Usuario, salida, entrada))).Error.Code);
+        Assert.Equal("General.NotFound", (await Banca(s => s.ConfirmarTraspasoAsync(Otro, salida, entrada))).Error.Code);
+    }
+
     [Fact]
     public async Task Sesion_caducada_en_Enable_Banking_deja_la_conexion_caducada()
     {
@@ -399,7 +630,7 @@ public sealed class BancaTests : IAsyncLifetime
         => Assert.True((await Banca(s => s.GuardarConfiguracionAsync(usuario, $"app-{usuario}", ClavePem))).IsSuccess);
 
     /// <summary>Configura, conecta el Mock ASPSP, vincula su cuenta a una de Kash y sincroniza.</summary>
-    private async Task<(Guid ConexionId, Guid CuentaBancoId)> ConectarYVincular()
+    private async Task<(Guid ConexionId, Guid CuentaBancoId)> ConectarYVincular(Func<Guid, Task>? prepararCuenta = null)
     {
         await Configurar(Usuario);
         await Banca(s => s.IniciarConexionAsync(Usuario, "Mock ASPSP", "ES"));
@@ -412,7 +643,9 @@ public sealed class BancaTests : IAsyncLifetime
         Assert.Null(conexion.UltimaSincronizacion);
 
         var cuentaBancoId = conexion.Cuentas[0].CuentaBancoId;
-        Assert.True((await Banca(s => s.VincularCuentaAsync(Usuario, cuentaBancoId, CrearCuentaKash(Usuario, "Mi cuenta").Result))).IsSuccess);
+        var cuentaKash = await CrearCuentaKash(Usuario, "Mi cuenta");
+        if (prepararCuenta is not null) await prepararCuenta(cuentaKash);
+        Assert.True((await Banca(s => s.VincularCuentaAsync(Usuario, cuentaBancoId, cuentaKash))).IsSuccess);
         await Banca(s => s.SincronizarTodasAsync());
         Assert.Equal(1523.40m, (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single().Cuentas[0].SaldoBanco);
         return (conexion.Id, cuentaBancoId);
@@ -428,6 +661,57 @@ public sealed class BancaTests : IAsyncLifetime
         if (!mantenerBloqueo)
             await db.BancaConexiones.Where(c => c.Id == conexionId)
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.SincronizacionBloqueadaHasta, (DateTime?)null));
+    }
+
+    /// <summary>Segunda cuenta del banco vinculada a una cuenta "Ahorro" (1500) con un ingreso pendiente.</summary>
+    private async Task<Guid> CrearEntradaEnOtraCuenta(Guid conexionId, decimal importe, DateTime fecha)
+    {
+        var ahorro = await CrearCuentaKash(Usuario, "Ahorro");
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        var cuenta = new BancaCuentaRecord { Id = Guid.NewGuid(), ConexionId = conexionId, UsuarioId = Usuario, AccountUid = "uid-2", Nombre = "Ahorro", CuentaKashId = ahorro };
+        var movimiento = new BancaMovimientoRecord
+        {
+            Id = Guid.NewGuid(), UsuarioId = Usuario, CuentaBancoId = cuenta.Id, ClaveExterna = "tx-ahorro", Fecha = fecha,
+            Descripcion = "TRASPASO RECIBIDO", Importe = importe, EsGasto = false, FechaLectura = DateTime.UtcNow
+        };
+        db.AddRange(cuenta, movimiento);
+        await db.SaveChangesAsync();
+        return movimiento.Id;
+    }
+
+    private async Task<Guid> CuentaKashVinculada()
+        => (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single().Cuentas[0].CuentaKashId!.Value;
+
+    private async Task<Guid> CrearGastoKash(Guid cuentaKash, decimal importe, DateTime fecha)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        var gasto = Gasto.Create(Cantidad.CreateFromDatabase(importe), FechaRegistro.CreateFromDatabase(fecha), ConceptoId.CreateFromDatabase(Guid.NewGuid()),
+            null, null, CuentaId.CreateFromDatabase(cuentaKash), FormaPagoId.CreateFromDatabase(Guid.NewGuid()), UsuarioId.CreateFromDatabase(Usuario), null);
+        db.Add(gasto);
+        await db.SaveChangesAsync();
+        return gasto.Id.Value;
+    }
+
+    /// <summary>Un movimiento ya descartado del banco: solo sirve para que la cuenta "cubra" esa fecha.</summary>
+    private async Task CrearMovimientoBanco(Guid cuentaBancoId, DateTime fecha)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        db.BancaMovimientos.Add(new BancaMovimientoRecord
+        {
+            Id = Guid.NewGuid(), UsuarioId = Usuario, CuentaBancoId = cuentaBancoId, ClaveExterna = $"antiguo-{Guid.NewGuid()}", Fecha = fecha,
+            Descripcion = "ANTIGUO", Importe = 1m, EsGasto = true, Estado = BancaMovimientoRecord.EstadoDescartado, FechaLectura = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private async Task FijarSaldoEn(Guid cuentaBancoId, DateTime fecha)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<KashDbContext>().BancaCuentas.Where(c => c.Id == cuentaBancoId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.SaldoFijadoEn, fecha));
     }
 
     private async Task<Guid> CrearCuentaKash(Guid usuario, string nombre)
@@ -494,6 +778,8 @@ public sealed class BancaTests : IAsyncLifetime
         public Task CerrarSesionAsync(EnableBankingCredenciales c, string sessionId, CancellationToken ct = default) => Task.CompletedTask;
 
         public bool LimiteExcedido { get; set; }
+        /// <summary>Movimientos que se añaden a los dos de siempre.</summary>
+        public List<TransaccionBanco> Extra { get; } = [];
         /// <summary>Llamadas de lectura (saldo + movimientos) que gastan accesos del límite diario del banco.</summary>
         public int Lecturas { get; private set; }
 
@@ -516,6 +802,7 @@ public sealed class BancaTests : IAsyncLifetime
             [
                 new("tx-1", DateTime.Today, -23.45m, "COMPRA MERCADONA"),
                 new("tx-2", DateTime.Today.AddDays(-1), 1500m, "NOMINA EMPRESA"),
+                .. Extra,
             ]);
         }
     }
@@ -523,10 +810,13 @@ public sealed class BancaTests : IAsyncLifetime
     private sealed class CreadorFalso : IMovimientoBulkCreator
     {
         public List<MovimientoACrear> Creados { get; } = [];
+        /// <summary>aplicarSaldo de cada llamada (la bandeja confirma de uno en uno).</summary>
+        public List<bool> AplicarSaldo { get; } = [];
 
-        public Task<BulkCreateResult> CrearAsync(Guid usuarioId, IReadOnlyList<MovimientoACrear> movimientos, CancellationToken cancellationToken = default)
+        public Task<BulkCreateResult> CrearAsync(Guid usuarioId, IReadOnlyList<MovimientoACrear> movimientos, CancellationToken cancellationToken = default, bool aplicarSaldo = true)
         {
             Creados.AddRange(movimientos);
+            AplicarSaldo.Add(aplicarSaldo);
             var gastos = movimientos.Count(m => m.EsGasto);
             return Task.FromResult(new BulkCreateResult(gastos, movimientos.Count - gastos, 0, [],
                 movimientos.Where(m => m.EsGasto).Select(_ => Guid.NewGuid()).ToList(),
@@ -541,10 +831,12 @@ public sealed class BancaTests : IAsyncLifetime
         public Task<HashSet<string>> CargarClavesExistentesAsync(Guid u, string? c, DateTime desde, DateTime hasta, CancellationToken ct = default) => Task.FromResult(new HashSet<string>());
     }
 
-    private sealed class SinReglas : IReglaCategorizacionReadRepository
+    private sealed class ReglasFalsas : IReglaCategorizacionReadRepository
     {
+        public List<ReglaCategorizacionDto> Reglas { get; } = [];
+
         public Task<IEnumerable<ReglaCategorizacionDto>> GetActivasOrdenadasAsync(Guid usuarioId, CancellationToken cancellationToken = default)
-            => Task.FromResult(Enumerable.Empty<ReglaCategorizacionDto>());
+            => Task.FromResult<IEnumerable<ReglaCategorizacionDto>>(Reglas);
     }
 
     private sealed class UsuarioFijo(Guid id) : IUserContext

@@ -22,7 +22,15 @@ public interface IBancaService
     Task<Result<SincronizacionEstado>> GetSincronizacionAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default);
     Task EjecutarSincronizacionEnSegundoPlanoAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default);
     Task<Result> BorrarConexionAsync(Guid usuarioId, Guid conexionId, CancellationToken ct = default);
-    Task<Result> VincularCuentaAsync(Guid usuarioId, Guid cuentaBancoId, Guid? cuentaKashId, CancellationToken ct = default);
+    Task<Result> VincularCuentaAsync(Guid usuarioId, Guid cuentaBancoId, Guid? cuentaKashId, DateTime? importarDesde = null, CancellationToken ct = default);
+    Task<Result<IReadOnlyList<MovimientoBancoResumen>>> EmparejarPendientesAsync(Guid usuarioId, CancellationToken ct = default);
+    Task<Result> SetAutoAceptarAsync(Guid usuarioId, bool activo, CancellationToken ct = default);
+    Task<Result<IReadOnlyList<MovimientoBancoResumen>>> GetAutomaticosAsync(Guid usuarioId, CancellationToken ct = default);
+    Task<Result> DeshacerAutomaticoAsync(Guid usuarioId, Guid movimientoBancoId, CancellationToken ct = default);
+    Task<Result<IReadOnlyList<Guid>>> GetConfirmadosAsync(Guid usuarioId, CancellationToken ct = default);
+    Task<Result<IReadOnlyList<MovimientoBancoResumen>>> GetSinConfirmarAsync(Guid usuarioId, CancellationToken ct = default);
+    Task<Result> AjustarSaldoAsync(Guid usuarioId, Guid cuentaBancoId, CancellationToken ct = default);
+    Task<Result<Guid>> ConfirmarTraspasoAsync(Guid usuarioId, Guid gastoId, Guid ingresoId, CancellationToken ct = default);
 
     Task<Result<IReadOnlyList<MovimientoBancoPendiente>>> GetPendientesAsync(Guid usuarioId, CancellationToken ct = default);
     Task<Result<ImportarMovimientosResult>> ConfirmarPendientesAsync(Guid usuarioId, IReadOnlyList<MovimientoBancoConfirmar> items, CancellationToken ct = default);

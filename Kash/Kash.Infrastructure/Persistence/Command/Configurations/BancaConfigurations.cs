@@ -15,6 +15,7 @@ public sealed class BancaConfiguracionConfiguration : IEntityTypeConfiguration<B
         b.Property(r => r.NombreAplicacion).HasColumnName("nombre_aplicacion").HasMaxLength(200);
         b.Property(r => r.ClavePrivadaCifrada).HasColumnName("clave_privada_cifrada").HasColumnType("text").IsRequired();
         b.Property(r => r.FechaActualizacion).HasColumnName("fecha_actualizacion");
+        b.Property(r => r.AutoAceptar).HasColumnName("auto_aceptar");
     }
 }
 
@@ -73,6 +74,8 @@ public sealed class BancaCuentaConfiguration : IEntityTypeConfiguration<BancaCue
         b.Property(r => r.Moneda).HasColumnName("moneda").HasMaxLength(3);
         b.Property(r => r.SaldoBanco).HasColumnName("saldo_banco").HasColumnType("decimal(18,2)");
         b.Property(r => r.FechaSaldo).HasColumnName("fecha_saldo");
+        b.Property(r => r.SaldoFijadoEn).HasColumnName("saldo_fijado_en");
+        b.Property(r => r.ImportarDesde).HasColumnName("importar_desde");
         b.Property(r => r.CuentaKashId).HasColumnName("id_cuenta_kash").HasColumnType("binary(16)");
         b.Property(r => r.UltimaLectura).HasColumnName("ultima_lectura");
         b.HasMany<BancaMovimientoRecord>().WithOne().HasForeignKey(m => m.CuentaBancoId).OnDelete(DeleteBehavior.Cascade);
@@ -96,6 +99,10 @@ public sealed class BancaMovimientoConfiguration : IEntityTypeConfiguration<Banc
         b.Property(r => r.EsGasto).HasColumnName("es_gasto");
         b.Property(r => r.Estado).HasColumnName("estado").HasMaxLength(12).IsRequired();
         b.Property(r => r.FechaLectura).HasColumnName("fecha_lectura");
+        b.Property(r => r.MovimientoKashId).HasColumnName("id_movimiento_kash").HasColumnType("binary(16)");
+        b.Property(r => r.AceptadoAuto).HasColumnName("aceptado_auto");
+        b.Property(r => r.SinAuto).HasColumnName("sin_auto");
+        b.Property(r => r.Provisional).HasColumnName("provisional");
         // Duplicados exactos: el mismo movimiento del banco no entra dos veces en la misma cuenta.
         b.HasIndex(r => new { r.CuentaBancoId, r.ClaveExterna }).IsUnique().HasDatabaseName("ux_banca_movimientos_cuenta_clave");
         b.HasIndex(r => new { r.UsuarioId, r.Estado }).HasDatabaseName("idx_banca_movimientos_usuario_estado");
