@@ -155,7 +155,9 @@ public sealed class EnableBankingClient(HttpClient http) : IEnableBankingClient
             clave = "h:" + Convert.ToHexString(hash)[..40];
         }
 
-        return new TransaccionBanco(clave.Length > 200 ? clave[..200] : clave, fecha, importe, descripcion);
+        var mcc = t["merchant_category_code"]?.GetValue<string>();
+        return new TransaccionBanco(clave.Length > 200 ? clave[..200] : clave, fecha, importe, descripcion,
+            Mcc: mcc is { Length: 4 } && mcc.All(char.IsDigit) ? mcc : null);
     }
 
     private async Task<JsonNode?> EnviarAsync(HttpMethod metodo, string ruta, JsonObject? cuerpo, EnableBankingCredenciales credenciales, CancellationToken cancellationToken)

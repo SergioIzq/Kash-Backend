@@ -1220,11 +1220,21 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("tinyint(1)")
                         .HasColumnName("aceptado_auto");
 
+                    b.Property<string>("CategoriaNombre")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("categoria_nombre");
+
                     b.Property<string>("ClaveExterna")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)")
                         .HasColumnName("clave_externa");
+
+                    b.Property<string>("ConceptoNombre")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("concepto_nombre");
 
                     b.Property<Guid>("CuentaBancoId")
                         .HasColumnType("binary(16)")
@@ -1257,6 +1267,11 @@ namespace Kash.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("Importe")
                         .HasColumnType("decimal(18,2)")
                         .HasColumnName("importe");
+
+                    b.Property<string>("Mcc")
+                        .HasMaxLength(4)
+                        .HasColumnType("varchar(4)")
+                        .HasColumnName("mcc");
 
                     b.Property<Guid?>("MovimientoKashId")
                         .HasColumnType("binary(16)")

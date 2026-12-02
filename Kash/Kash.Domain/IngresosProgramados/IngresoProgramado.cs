@@ -152,8 +152,9 @@ public sealed class IngresoProgramado : AbsEntity<IngresoProgramadoId>
         bool activo,
         Descripcion? descripcion = null)
     {
-        // Validación de fecha
-        if (fechaEjecucion < DateTime.Today)
+        // Solo si se cambia: la fecha guardada es el inicio de la recurrencia y, tras la primera
+        // ejecución, siempre queda en el pasado. Exigirla futura bloqueaba cualquier edición.
+        if (fechaEjecucion < DateTime.Today && fechaEjecucion.Date != FechaEjecucion.Date)
         {
             return Result.Failure(Error.Validation("La fecha de ejecución debe ser futura."));
         }

@@ -14,4 +14,6 @@ public sealed record ImportarMovimientosResult(
     int Fallidos,
     List<MovimientoImportError> Errores,
     List<Guid>? GastoIds = null,
-    List<Guid>? IngresoIds = null);
+    List<Guid>? IngresoIds = null,
+    /// <summary>Reglas que Kash ha creado solo al ver el mismo comercio clasificado igual varias veces.</summary>
+    List<string>? ReglasCreadas = null);
