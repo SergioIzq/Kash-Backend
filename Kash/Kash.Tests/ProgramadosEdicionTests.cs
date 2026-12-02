@@ -39,7 +39,7 @@ public class ProgramadosEdicionTests
         var gasto = GastoProgramado.Create(Cantidad.CreateFromDatabase(40), Pasada, Concepto(), null, Mensual, null, Cuenta(), FormaPago(), Usuario, "job");
 
         var r = gasto.Update(Cantidad.CreateFromDatabase(45), cambiarAOtraPasada ? Pasada.AddDays(-1) : Pasada, gasto.ConceptoId,
-            ProveedorId.CreateFromDatabase(Guid.Empty), PersonaId.CreateFromDatabase(Guid.Empty), gasto.CuentaId, gasto.FormaPagoId, Mensual, true);
+            null, null, gasto.CuentaId, gasto.FormaPagoId, Mensual, true);
 
         Assert.Equal(esperado, r.IsSuccess);
     }
@@ -63,7 +63,7 @@ public class ProgramadosEdicionTests
         var gasto = GastoProgramado.Create(Cantidad.CreateFromDatabase(40), Pasada, Concepto(), null, Mensual, null, Cuenta(), FormaPago(), Usuario, "job");
 
         var r = gasto.Update(Cantidad.CreateFromDatabase(40), DateTime.Today.AddDays(10), gasto.ConceptoId,
-            ProveedorId.CreateFromDatabase(Guid.Empty), PersonaId.CreateFromDatabase(Guid.Empty), gasto.CuentaId, gasto.FormaPagoId, Mensual, true);
+            null, null, gasto.CuentaId, gasto.FormaPagoId, Mensual, true);
 
         Assert.True(r.IsSuccess);
     }

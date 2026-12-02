@@ -1,4 +1,5 @@
 ﻿using Kash.Domain;
+using MediatR;
 using SergioIzq.Application.Kernel.Messaging.Abstracts.Commands;
 using SergioIzq.Application.Kernel.Services;
 using Kash.Shared.Application.Dtos;
@@ -30,6 +31,7 @@ public sealed class UpdateIngresoProgramadoCommandHandler
     private readonly IFormaPagoFinderOrCreatorService _formaPagoFinderService;
     private readonly IJobSchedulingService _jobSchedulingService;
     private readonly IEntityDependencyOrchestrator _dependencyOrchestrator;
+    private readonly IMediator _mediator;
 
     public UpdateIngresoProgramadoCommandHandler(
         IUnitOfWork unitOfWork,
@@ -43,7 +45,8 @@ public sealed class UpdateIngresoProgramadoCommandHandler
         ICuentaFinderOrCreatorService cuentaFinderService,
         IFormaPagoFinderOrCreatorService formaPagoFinderService,
         IJobSchedulingService jobSchedulingService,
-        IEntityDependencyOrchestrator dependencyOrchestrator)
+        IEntityDependencyOrchestrator dependencyOrchestrator,
+        IMediator mediator)
         : base(unitOfWork, writeRepository, cacheService, userContext)
     {
         _categoriaFinderService = categoriaFinderService;
@@ -54,6 +57,7 @@ public sealed class UpdateIngresoProgramadoCommandHandler
         _formaPagoFinderService = formaPagoFinderService;
         _jobSchedulingService = jobSchedulingService;
         _dependencyOrchestrator = dependencyOrchestrator;
+        _mediator = mediator;
     }
 
     /// <summary>
@@ -152,14 +156,10 @@ public sealed class UpdateIngresoProgramadoCommandHandler
         var cuentaId = (CuentaId)dependencies["CuentaId"];
         var formaPagoId = (FormaPagoId)dependencies["FormaPagoId"];
 
-        // Cliente y Persona: Si no existen en dependencies, crear IDs vacíos
-        var clienteId = dependencies.ContainsKey("ClienteId") 
-            ? (ClienteId)dependencies["ClienteId"] 
-            : ClienteId.Create(Guid.Empty).Value;
-
-        var personaId = dependencies.ContainsKey("PersonaId") 
-            ? (PersonaId)dependencies["PersonaId"] 
-            : PersonaId.Create(Guid.Empty).Value;
+        // Cliente y Persona son opcionales: sin ellos, null. (Antes se creaba un id vacío, que no es válido:
+        // leer su .Value lanzaba "El resultado del valor de error no es admisible" en cualquier edición sin ellos.)
+        var clienteId = dependencies.TryGetValue("ClienteId", out var cliente) ? (ClienteId?)cliente : null;
+        var personaId = dependencies.TryGetValue("PersonaId", out var persona) ? (PersonaId?)persona : null;
 
         // Llamar al método Update de la entidad
         var result = entity.Update(
@@ -202,7 +202,7 @@ public sealed class UpdateIngresoProgramadoCommandHandler
                 entity.HangfireJobId,
                 entity.FechaEjecucion,
                 entity.Frecuencia.Value,
-                () => ExecuteIngresoProgramadoAsync(entityId));
+                () => ExecuteIngresoProgramadoAsync(new Guid(entity.HangfireJobId)));
         }
         else
         {
@@ -212,12 +212,12 @@ public sealed class UpdateIngresoProgramadoCommandHandler
     }
 
     /// <summary>
-    /// Método que ejecutará Hangfire periódicamente.
+    /// Método que ejecutará Hangfire periódicamente (mismo que al crear).
+    /// IMPORTANTE: tiene que ser público; si no, Hangfire rechaza la tarea y la edición falla.
     /// </summary>
-    private Task ExecuteIngresoProgramadoAsync(Guid ingresoProgramadoId)
+    public async Task ExecuteIngresoProgramadoAsync(Guid hangfireId)
     {
-        // TODO: Implementar ejecución del ingreso programado
-        return Task.CompletedTask;
+        await _mediator.Send(new Execute.ExecuteIngresoProgramadoCommand(hangfireId));
     }
 }
 
