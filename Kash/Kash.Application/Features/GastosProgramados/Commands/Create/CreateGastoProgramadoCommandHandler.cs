@@ -202,7 +202,7 @@ public sealed class CreateGastoProgramadoCommandHandler
                 entity.HangfireJobId,
                 entity.FechaEjecucion,
                 cronExpression,
-                () => ExecuteGastoProgramadoAsync(new Guid(entity.HangfireJobId)));
+                () => ExecuteGastoProgramadoAsync(entityId)); // ExecuteGastoProgramadoCommand busca por el id del gasto programado
         }
     }
 
@@ -233,9 +233,9 @@ public sealed class CreateGastoProgramadoCommandHandler
     /// Envía el comando ExecuteIngresoProgramadoCommand a través de MediatR.
     /// IMPORTANTE: Debe ser PUBLIC para que Hangfire pueda invocarlo.
     /// </summary>
-    public async Task ExecuteGastoProgramadoAsync(Guid hangfireId)
+    public async Task ExecuteGastoProgramadoAsync(Guid gastoProgramadoId)
     {
-        await _mediator.Send(new Execute.ExecuteGastoProgramadoCommand(hangfireId));
+        await _mediator.Send(new Execute.ExecuteGastoProgramadoCommand(gastoProgramadoId));
     }
 }
 

@@ -1,4 +1,5 @@
 ﻿using Kash.Domain;
+using MediatR;
 using SergioIzq.Application.Kernel.Messaging.Abstracts.Commands;
 using SergioIzq.Application.Kernel.Services;
 using Kash.Shared.Application.Dtos;
@@ -30,6 +31,7 @@ public sealed class UpdateGastoProgramadoCommandHandler
     private readonly IFormaPagoFinderOrCreatorService _formaPagoFinderService;
     private readonly IJobSchedulingService _jobSchedulingService;
     private readonly IEntityDependencyOrchestrator _dependencyOrchestrator;
+    private readonly IMediator _mediator;
 
     public UpdateGastoProgramadoCommandHandler(
         IUnitOfWork unitOfWork,
@@ -43,7 +45,8 @@ public sealed class UpdateGastoProgramadoCommandHandler
         ICuentaFinderOrCreatorService cuentaFinderService,
         IFormaPagoFinderOrCreatorService formaPagoFinderService,
         IJobSchedulingService jobSchedulingService,
-        IEntityDependencyOrchestrator dependencyOrchestrator)
+        IEntityDependencyOrchestrator dependencyOrchestrator,
+        IMediator mediator)
         : base(unitOfWork, writeRepository, cacheService, userContext)
     {
         _categoriaFinderService = categoriaFinderService;
@@ -54,6 +57,7 @@ public sealed class UpdateGastoProgramadoCommandHandler
         _formaPagoFinderService = formaPagoFinderService;
         _jobSchedulingService = jobSchedulingService;
         _dependencyOrchestrator = dependencyOrchestrator;
+        _mediator = mediator;
     }
 
     /// <summary>
@@ -152,14 +156,10 @@ public sealed class UpdateGastoProgramadoCommandHandler
         var cuentaId = (CuentaId)dependencies["CuentaId"];
         var formaPagoId = (FormaPagoId)dependencies["FormaPagoId"];
 
-        // Proveedor y Persona: Si no existen en dependencies, crear IDs vacíos
-        var proveedorId = dependencies.ContainsKey("ProveedorId") 
-            ? (ProveedorId)dependencies["ProveedorId"] 
-            : ProveedorId.Create(Guid.Empty).Value;
-
-        var personaId = dependencies.ContainsKey("PersonaId") 
-            ? (PersonaId)dependencies["PersonaId"] 
-            : PersonaId.Create(Guid.Empty).Value;
+        // Proveedor y Persona son opcionales: sin ellos, null. (Antes se creaba un id vacío, que no es válido:
+        // leer su .Value lanzaba "El resultado del valor de error no es admisible" en cualquier edición sin ellos.)
+        var proveedorId = dependencies.TryGetValue("ProveedorId", out var proveedor) ? (ProveedorId?)proveedor : null;
+        var personaId = dependencies.TryGetValue("PersonaId", out var persona) ? (PersonaId?)persona : null;
 
         // Aplicar cambios
         var result = entity.Update(
@@ -208,12 +208,12 @@ public sealed class UpdateGastoProgramadoCommandHandler
     }
 
     /// <summary>
-    /// Método que ejecutará Hangfire periódicamente.
+    /// Método que ejecutará Hangfire periódicamente (mismo que al crear).
+    /// IMPORTANTE: tiene que ser público; si no, Hangfire rechaza la tarea y la edición falla.
     /// </summary>
-    private Task ExecuteGastoProgramadoAsync(Guid gastoProgramadoId)
+    public async Task ExecuteGastoProgramadoAsync(Guid gastoProgramadoId)
     {
-        // TODO: Implementar ejecución del gasto programado
-        return Task.CompletedTask;
+        await _mediator.Send(new Execute.ExecuteGastoProgramadoCommand(gastoProgramadoId));
     }
 }
 
