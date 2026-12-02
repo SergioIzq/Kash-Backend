@@ -251,6 +251,132 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
         };
     }
 
+    public async Task<IReadOnlyList<ApplicationInterface.ProgramadoActivoFila>> GetProgramadosActivosAsync(Guid usuarioId, CancellationToken cancellationToken = default)
+    {
+        using var connection = _dbConnectionFactory.CreateConnection();
+        const string sql = @"
+            SELECT 'gasto' AS Tipo, gp.fecha_ejecucion AS FechaEjecucion, gp.frecuencia AS Frecuencia, gp.importe AS Importe,
+                   COALESCE(NULLIF(con.nombre, ''), NULLIF(gp.descripcion, ''), 'Gasto programado') AS Concepto,
+                   COALESCE(cat.nombre, '') AS CategoriaNombre
+            FROM gastos_programados gp
+            LEFT JOIN conceptos con ON gp.id_concepto = con.id
+            LEFT JOIN categorias cat ON con.id_categoria = cat.id
+            WHERE gp.id_usuario = @UsuarioId AND gp.activo = 1
+            UNION ALL
+            SELECT 'ingreso', ip.fecha_ejecucion, ip.frecuencia, ip.importe,
+                   COALESCE(NULLIF(con.nombre, ''), NULLIF(ip.descripcion, ''), 'Ingreso programado'),
+                   COALESCE(cat.nombre, '')
+            FROM ingresos_programados ip
+            LEFT JOIN conceptos con ON ip.id_concepto = con.id
+            LEFT JOIN categorias cat ON con.id_categoria = cat.id
+            WHERE ip.id_usuario = @UsuarioId AND ip.activo = 1";
+        var filas = await connection.QueryAsync<ApplicationInterface.ProgramadoActivoFila>(
+            new CommandDefinition(sql, new { UsuarioId = usuarioId }, cancellationToken: cancellationToken));
+        return filas.ToList();
+    }
+
+    public async Task<IReadOnlyList<ApplicationInterface.GastoCategoriaMesesFila>> GetGastosCategoriaMesesAsync(Guid usuarioId, DateTime hoy, int mesesAnteriores, CancellationToken cancellationToken = default)
+    {
+        using var connection = _dbConnectionFactory.CreateConnection();
+        var inicioMes = new DateTime(hoy.Year, hoy.Month, 1);
+        const string sql = @"
+            SELECT cat.id AS CategoriaId, cat.nombre AS CategoriaNombre,
+                   SUM(CASE WHEN g.fecha >= @InicioMes THEN g.importe ELSE 0 END) AS MesCompleto,
+                   SUM(CASE WHEN g.fecha >= @InicioMes AND g.fecha < @Manana THEN g.importe ELSE 0 END) AS MesHastaHoy,
+                   SUM(CASE WHEN g.fecha < @InicioMes AND DAY(g.fecha) <= @DiaHoy THEN g.importe ELSE 0 END) AS AnterioresMismosDias
+            FROM gastos g
+            INNER JOIN conceptos con ON g.id_concepto = con.id
+            INNER JOIN categorias cat ON con.id_categoria = cat.id
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId
+              AND g.fecha >= @Desde AND g.fecha < @InicioMesSiguiente
+            GROUP BY cat.id, cat.nombre";
+        var filas = await connection.QueryAsync<ApplicationInterface.GastoCategoriaMesesFila>(new CommandDefinition(sql, new
+        {
+            UsuarioId = usuarioId,
+            Desde = inicioMes.AddMonths(-mesesAnteriores),
+            InicioMes = inicioMes,
+            InicioMesSiguiente = inicioMes.AddMonths(1),
+            Manana = hoy.Date.AddDays(1),
+            DiaHoy = hoy.Day
+        }, cancellationToken: cancellationToken));
+        return filas.ToList();
+    }
+
+    public async Task<IReadOnlyList<GastoCategoriaEtiquetasDto>> GetGastosCategoriaEtiquetasAsync(Guid usuarioId, DateTime desde, DateTime hasta, CancellationToken cancellationToken = default)
+    {
+        using var connection = _dbConnectionFactory.CreateConnection();
+        const string sql = @"
+            SELECT COALESCE(cat.nombre, '') AS CategoriaNombre, COALESCE(e.etiquetas, '') AS Etiquetas,
+                   SUM(g.importe) AS Total, COUNT(*) AS N
+            FROM gastos g
+            LEFT JOIN conceptos con ON g.id_concepto = con.id
+            LEFT JOIN categorias cat ON con.id_categoria = cat.id
+            LEFT JOIN movimientos_extra e ON e.id_movimiento = g.id AND e.tipo = 'gasto' AND e.id_usuario = g.id_usuario
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId
+              AND g.fecha >= @Desde AND g.fecha < @HastaExclusivo
+            GROUP BY cat.nombre, e.etiquetas";
+        var filas = await connection.QueryAsync<GastoCategoriaEtiquetasDto>(new CommandDefinition(sql, new
+        {
+            UsuarioId = usuarioId,
+            Desde = desde.Date,
+            HastaExclusivo = hasta.Date.AddDays(1)
+        }, cancellationToken: cancellationToken));
+        return filas.ToList();
+    }
+
+    public async Task<IReadOnlyList<ApplicationInterface.CuentaSaldoFila>> GetCuentasSaldoAsync(Guid usuarioId, CancellationToken cancellationToken = default)
+    {
+        using var connection = _dbConnectionFactory.CreateConnection();
+        const string sql = "SELECT id AS Id, nombre AS Nombre, saldo AS Saldo FROM cuentas WHERE id_usuario = @UsuarioId";
+        var filas = await connection.QueryAsync<ApplicationInterface.CuentaSaldoFila>(
+            new CommandDefinition(sql, new { UsuarioId = usuarioId }, cancellationToken: cancellationToken));
+        return filas.ToList();
+    }
+
+    public async Task<IReadOnlyList<ApplicationInterface.ProgramadoCuentaFila>> GetProgramadosConCuentaAsync(Guid usuarioId, CancellationToken cancellationToken = default)
+    {
+        using var connection = _dbConnectionFactory.CreateConnection();
+        const string sql = @"
+            SELECT 'gasto' AS Tipo, gp.id_cuenta AS CuentaId, NULL AS CuentaDestinoId, gp.fecha_ejecucion AS FechaEjecucion,
+                   gp.frecuencia AS Frecuencia, gp.importe AS Importe, NULL AS InteresAnual,
+                   COALESCE(NULLIF(con.nombre, ''), NULLIF(gp.descripcion, ''), 'Gasto programado') AS Concepto
+            FROM gastos_programados gp
+            LEFT JOIN conceptos con ON gp.id_concepto = con.id
+            WHERE gp.id_usuario = @UsuarioId AND gp.activo = 1
+            UNION ALL
+            SELECT 'ingreso', ip.id_cuenta, NULL, ip.fecha_ejecucion, ip.frecuencia, ip.importe, ip.interes_anual,
+                   COALESCE(NULLIF(con.nombre, ''), NULLIF(ip.descripcion, ''), 'Ingreso programado')
+            FROM ingresos_programados ip
+            LEFT JOIN conceptos con ON ip.id_concepto = con.id
+            WHERE ip.id_usuario = @UsuarioId AND ip.activo = 1
+            UNION ALL
+            SELECT 'traspaso', tp.id_cuenta_origen, tp.id_cuenta_destino, tp.fecha_ejecucion, tp.frecuencia, tp.importe, NULL,
+                   COALESCE(NULLIF(tp.descripcion, ''), 'Traspaso programado')
+            FROM traspasos_programados tp
+            WHERE tp.id_usuario = @UsuarioId AND tp.activo = 1";
+        var filas = await connection.QueryAsync<ApplicationInterface.ProgramadoCuentaFila>(
+            new CommandDefinition(sql, new { UsuarioId = usuarioId }, cancellationToken: cancellationToken));
+        return filas.ToList();
+    }
+
+    public async Task<IReadOnlyList<ApplicationInterface.GastoConceptoFila>> GetGastosConceptoAsync(Guid usuarioId, DateTime desde, DateTime hasta, CancellationToken cancellationToken = default)
+    {
+        using var connection = _dbConnectionFactory.CreateConnection();
+        const string sql = @"
+            SELECT g.id_concepto AS ConceptoId, COALESCE(con.nombre, '') AS ConceptoNombre, g.fecha AS Fecha, g.importe AS Importe
+            FROM gastos g
+            LEFT JOIN conceptos con ON g.id_concepto = con.id
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId
+              AND g.fecha >= @Desde AND g.fecha < @HastaExclusivo";
+        var filas = await connection.QueryAsync<ApplicationInterface.GastoConceptoFila>(new CommandDefinition(sql, new
+        {
+            UsuarioId = usuarioId,
+            Desde = desde.Date,
+            HastaExclusivo = hasta.Date.AddDays(1)
+        }, cancellationToken: cancellationToken));
+        return filas.ToList();
+    }
+
     /// <summary>
     /// Ejecuta múltiples queries y devuelve los resultados escalares en un array.
     /// </summary>

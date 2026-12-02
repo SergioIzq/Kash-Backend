@@ -136,6 +136,14 @@ try
     app.Services.GetRequiredService<IRecurringJobManager>()
         .AddOrUpdate<IBancaService>("banca-sincronizacion", s => s.SincronizarTodasAsync(CancellationToken.None), Cron.Hourly());
 
+    // Avisos push (solo a usuarios con algún dispositivo suscrito), en hora de Madrid:
+    // presupuestos al 80 % / 100 % cada hora, programados de mañana a las 19:00 y resumen del mes el día 1 a las 9:00.
+    var horaEspana = new RecurringJobOptions { TimeZone = Kash.Infrastructure.Services.AvisosPushService.ZonaHoraria };
+    var jobs = app.Services.GetRequiredService<IRecurringJobManager>();
+    jobs.AddOrUpdate<IAvisosPushService>("push-presupuestos", s => s.RevisarPresupuestosAsync(CancellationToken.None), "15 * * * *", horaEspana);
+    jobs.AddOrUpdate<IAvisosPushService>("push-programados-manana", s => s.AvisarProgramadosDeMananaAsync(CancellationToken.None), "0 19 * * *", horaEspana);
+    jobs.AddOrUpdate<IAvisosPushService>("push-resumen-mensual", s => s.EnviarResumenMensualAsync(CancellationToken.None), "0 9 1 * *", horaEspana);
+
     app.UseSerilogRequestLogging();
 
     // Middleware de manejo de excepciones y resultados (PRIMERO)

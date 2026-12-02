@@ -36,6 +36,7 @@ public sealed class BancaTests : IAsyncLifetime
     private readonly CreadorFalso _creador = new();
     private readonly BackgroundJobFalso _backgroundJobs = new();
     private readonly ReglasFalsas _reglas = new();
+    private readonly PushFalso _push = new();
     private ServiceProvider _sp = null!;
 
     public async Task InitializeAsync()
@@ -58,6 +59,7 @@ public sealed class BancaTests : IAsyncLifetime
         services.AddSingleton<IMovimientoBulkCreator>(_creador);
         services.AddSingleton<IMovimientoDuplicadoChecker, SinDuplicados>();
         services.AddSingleton<IReglaCategorizacionReadRepository>(_reglas);
+        services.AddSingleton<IPushService>(_push);
         services.AddScoped<IClasificadorMovimientos, ClasificadorMovimientosService>();
         services.AddScoped<PropuestaMovimientos>();
         services.AddScoped<IUserContext>(_ => new UsuarioFijo(Usuario));
@@ -218,6 +220,28 @@ public sealed class BancaTests : IAsyncLifetime
         Assert.Equal(2, pendientes.Count);
         Assert.Equal(["COMPRA MERCADONA", "NOMINA EMPRESA"], pendientes.Select(p => p.Descripcion));
         Assert.Equal(("gasto", 23.45m, "Mi cuenta", "Mock ASPSP"), (pendientes[0].Tipo, pendientes[0].Importe, pendientes[0].CuentaNombre, pendientes[0].Banco));
+    }
+
+    [Fact]
+    public async Task Una_lectura_con_novedades_avisa_por_push_de_lo_pendiente_y_sin_novedades_no()
+    {
+        await ConectarYVincular();
+
+        await Banca(s => s.SincronizarTodasAsync());
+        var aviso = Assert.Single(_push.Enviadas);
+        Assert.Equal(Usuario, aviso.UsuarioId);
+        Assert.Equal("2 movimientos del banco por revisar", aviso.Notificacion.Titulo);
+        Assert.Equal("/movimientos/banco", aviso.Notificacion.Url);
+        Assert.Equal(TipoAvisoPush.Banco, aviso.Notificacion.Tipo);
+
+        // Forzar otra lectura: el banco devuelve lo mismo, no hay nada nuevo y no se vuelve a avisar.
+        await using (var scope = _sp.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<KashDbContext>().BancaConexiones
+                .ExecuteUpdateAsync(u => u.SetProperty(c => c.UltimaSincronizacion, DateTime.UtcNow.AddDays(-1)));
+        }
+        await Banca(s => s.SincronizarTodasAsync());
+        Assert.Single(_push.Enviadas);
     }
 
     [Fact]
@@ -888,6 +912,23 @@ public sealed class BancaTests : IAsyncLifetime
         Guid.Parse(p.Id), p.Fecha, p.Descripcion, p.Importe, p.Tipo, p.CuentaNombre, p.CategoriaNombre, p.ConceptoNombre, p.FormaPagoNombre, p.ProveedorNombre);
 
     private sealed record LlamadaAuth(string Banco, string Pais, DateTimeOffset ValidaHasta, string UrlRetorno, string State);
+
+    private sealed class PushFalso : IPushService
+    {
+        public List<(Guid UsuarioId, NotificacionPush Notificacion)> Enviadas { get; } = [];
+        public string? ClavePublica => "clave";
+        public Task<SergioIzq.Domain.Kernel.Abstractions.Results.Result> SuscribirAsync(Guid usuarioId, PushSuscripcionDatos datos, string? userAgent, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<SergioIzq.Domain.Kernel.Abstractions.Results.Result> DesuscribirAsync(Guid usuarioId, string endpoint, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<int> EnviarAsync(Guid usuarioId, NotificacionPush notificacion, CancellationToken ct = default)
+        {
+            Enviadas.Add((usuarioId, notificacion));
+            return Task.FromResult(1);
+        }
+        public Task<int> EnviarUnaVezAsync(Guid usuarioId, string clave, NotificacionPush notificacion, CancellationToken ct = default) => EnviarAsync(usuarioId, notificacion, ct);
+        public Task<SergioIzq.Domain.Kernel.Abstractions.Results.Result> EnviarPruebaAsync(Guid usuarioId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<PreferenciasPush> GetPreferenciasAsync(Guid usuarioId, CancellationToken ct = default) => Task.FromResult(new PreferenciasPush(true, true, true, true));
+        public Task<SergioIzq.Domain.Kernel.Abstractions.Results.Result> GuardarPreferenciasAsync(Guid usuarioId, PreferenciasPush preferencias, CancellationToken ct = default) => throw new NotSupportedException();
+    }
 
     private sealed class BackgroundJobFalso : IBackgroundJobClient
     {

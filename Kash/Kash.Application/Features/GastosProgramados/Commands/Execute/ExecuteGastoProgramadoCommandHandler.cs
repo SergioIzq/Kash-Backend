@@ -1,4 +1,5 @@
-﻿using Kash.Application.Features.Gastos.Commands;
+﻿using Kash.Application.Interfaces;
+using Kash.Application.Features.Gastos.Commands;
 using Kash.Domain;
 using SergioIzq.Application.Kernel.Messaging;
 using SergioIzq.Application.Kernel.Services;
@@ -21,6 +22,7 @@ public sealed class ExecuteGastoProgramadoCommandHandler : ICommandHandler<Execu
     private readonly IReadRepository<Usuario, UsuarioDto, UsuarioId> _usuarioReadRepository;
     private readonly IMediator _mediator;
     private readonly IEmailService _emailService;
+    private readonly IPushService _push;
     private readonly ILogger<ExecuteGastoProgramadoCommandHandler> _logger;
 
     public ExecuteGastoProgramadoCommandHandler(
@@ -28,12 +30,14 @@ public sealed class ExecuteGastoProgramadoCommandHandler : ICommandHandler<Execu
         IReadRepository<Usuario, UsuarioDto, UsuarioId> usuarioReadRepository,
         IMediator mediator,
         IEmailService emailService,
+        IPushService push,
         ILogger<ExecuteGastoProgramadoCommandHandler> logger)
     {
         _gastoProgramadoReadRepository = gastoProgramadoReadRepository;
         _usuarioReadRepository = usuarioReadRepository;
         _mediator = mediator;
         _emailService = emailService;
+        _push = push;
         _logger = logger;
     }
 
@@ -93,6 +97,14 @@ public sealed class ExecuteGastoProgramadoCommandHandler : ICommandHandler<Execu
 
                 // NUEVO: Enviar email de notificación al usuario
                 await EnviarEmailNotificacionAsync(gastoProgramado, cancellationToken);
+
+                // Aviso push (si el usuario lo tiene activado): sin importe, se ve en la pantalla de bloqueo.
+                await _push.EnviarAsync(gastoProgramado.UsuarioId, new NotificacionPush(
+                    "Gasto programado registrado",
+                    string.IsNullOrWhiteSpace(gastoProgramado.CuentaNombre) ? $"Se ha registrado «{gastoProgramado.ConceptoNombre}»." : $"Se ha registrado «{gastoProgramado.ConceptoNombre}» en {gastoProgramado.CuentaNombre}.",
+                    "/gastos",
+                    $"programado-{gastoProgramado.Id:N}",
+                    TipoAvisoPush.Programados), cancellationToken);
             }
             else
             {

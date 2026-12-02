@@ -131,6 +131,9 @@ namespace Kash.Infrastructure
             services.AddHttpClient("YahooFinance", c =>
                 c.BaseAddress = new Uri("https://query1.finance.yahoo.com"));
 
+            // Notificaciones Web Push (PushService): los servicios push responden rápido; no bloquear la sincronización.
+            services.AddHttpClient(nameof(Services.PushService), c => c.Timeout = TimeSpan.FromSeconds(15));
+
             return services;
         }
     }
