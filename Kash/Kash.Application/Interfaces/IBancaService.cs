@@ -33,7 +33,13 @@ public interface IBancaService
     Task<Result<Guid>> ConfirmarTraspasoAsync(Guid usuarioId, Guid gastoId, Guid ingresoId, CancellationToken ct = default);
 
     Task<Result<IReadOnlyList<MovimientoBancoPendiente>>> GetPendientesAsync(Guid usuarioId, CancellationToken ct = default);
-    Task<Result<ImportarMovimientosResult>> ConfirmarPendientesAsync(Guid usuarioId, IReadOnlyList<MovimientoBancoConfirmar> items, CancellationToken ct = default);
+    /// <param name="aprender">Crear reglas para los comercios que el usuario ya ha clasificado igual varias veces.</param>
+    Task<Result<ImportarMovimientosResult>> ConfirmarPendientesAsync(Guid usuarioId, IReadOnlyList<MovimientoBancoConfirmar> items, CancellationToken ct = default, bool aprender = false);
+    Task<Result<IReadOnlyList<SugerenciaRegla>>> GetSugerenciasReglasAsync(Guid usuarioId, CancellationToken ct = default);
+    /// <summary>Acepta un pendiente sin pareja como traspaso con otra cuenta (no vinculada) del usuario.</summary>
+    Task<Result<Guid>> ConfirmarTraspasoUnLadoAsync(Guid usuarioId, Guid movimientoBancoId, Guid cuentaKashId, bool otroLadoIncluido, CancellationToken ct = default);
+    /// <summary>Convierte un gasto o ingreso ya creado en un traspaso con otra cuenta del usuario.</summary>
+    Task<Result<Guid>> ConvertirEnTraspasoAsync(Guid usuarioId, string tipo, Guid movimientoId, Guid cuentaKashId, bool otroLadoIncluido, CancellationToken ct = default);
     Task<Result<int>> DescartarPendientesAsync(Guid usuarioId, IReadOnlyList<Guid> ids, CancellationToken ct = default);
 
     /// <summary>Job horario de Hangfire: sincroniza las conexiones vigentes a las que ya les toca (cada 6 horas).</summary>

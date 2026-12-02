@@ -17,7 +17,7 @@ public sealed record SaldoBanco(decimal Importe, DateTimeOffset? Fecha);
 /// <see cref="Importe"/> lleva signo: negativo = gasto.
 /// </summary>
 /// <summary>Provisional: el banco aún no lo ha contabilizado (PDNG).</summary>
-public sealed record TransaccionBanco(string Clave, DateTime Fecha, decimal Importe, string Descripcion, bool Provisional = false);
+public sealed record TransaccionBanco(string Clave, DateTime Fecha, decimal Importe, string Descripcion, bool Provisional = false, string? Mcc = null);
 
 /// <summary>Error devuelto por Enable Banking. Nunca incluye claves ni tokens.</summary>
 public sealed class EnableBankingException(int status, string? codigo, string mensaje) : Exception(mensaje)

@@ -132,6 +132,16 @@ public class BancaController : AbsController
     public async Task<IActionResult> EmparejarPendientes(CancellationToken ct)
         => RequireCurrentUserId(out var u) ?? Responder(await _banca.EmparejarPendientesAsync(u, ct));
 
+    /// <summary>Acepta un pendiente suelto como traspaso con otra cuenta tuya (p. ej. una sin banco vinculado).</summary>
+    [HttpPost("pendientes/{id:guid}/traspaso")]
+    public async Task<IActionResult> ConfirmarTraspasoUnLado(Guid id, [FromBody] TraspasoUnLadoRequest request, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.ConfirmarTraspasoUnLadoAsync(u, id, request.CuentaKashId, request.OtroLadoIncluido, ct));
+
+    /// <summary>Convierte en traspaso un gasto o ingreso ya creado (p. ej. la nómina que pasas a otra cuenta).</summary>
+    [HttpPost("convertir-en-traspaso")]
+    public async Task<IActionResult> ConvertirEnTraspaso([FromBody] ConvertirEnTraspasoRequest request, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.ConvertirEnTraspasoAsync(u, request.Tipo, request.MovimientoId, request.CuentaKashId, request.OtroLadoIncluido, ct));
+
     /// <summary>Acepta una pareja de pendientes (salida de una cuenta, entrada en otra) como un único traspaso.</summary>
     [HttpPost("pendientes/traspaso")]
     public async Task<IActionResult> ConfirmarTraspaso([FromBody] ConfirmarTraspasoRequest request, CancellationToken ct)
@@ -139,7 +149,12 @@ public class BancaController : AbsController
 
     [HttpPost("pendientes/confirmar")]
     public async Task<IActionResult> Confirmar([FromBody] ConfirmarPendientesRequest request, CancellationToken ct)
-        => RequireCurrentUserId(out var u) ?? Responder(await _banca.ConfirmarPendientesAsync(u, request.Items ?? [], ct));
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.ConfirmarPendientesAsync(u, request.Items ?? [], ct, aprender: true));
+
+    /// <summary>Reglas que Kash propone: comercios que has clasificado siempre igual y aún no tienen regla.</summary>
+    [HttpGet("sugerencias-reglas")]
+    public async Task<IActionResult> GetSugerenciasReglas(CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.GetSugerenciasReglasAsync(u, ct));
 
     [HttpPost("pendientes/descartar")]
     public async Task<IActionResult> Descartar([FromBody] DescartarPendientesRequest request, CancellationToken ct)
@@ -174,3 +189,6 @@ public sealed record ConfirmarPendientesRequest(List<MovimientoBancoConfirmar>? 
 public sealed record DescartarPendientesRequest(List<Guid>? Ids);
 public sealed record ConfirmarTraspasoRequest(Guid GastoId, Guid IngresoId);
 public sealed record AutoAceptarRequest(bool Activo);
+/// <param name="OtroLadoIncluido">El saldo de la otra cuenta ya refleja este dinero: no se le suma ni resta.</param>
+public sealed record TraspasoUnLadoRequest(Guid CuentaKashId, bool OtroLadoIncluido = false);
+public sealed record ConvertirEnTraspasoRequest(string Tipo, Guid MovimientoId, Guid CuentaKashId, bool OtroLadoIncluido = false);

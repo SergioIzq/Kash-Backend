@@ -1,6 +1,9 @@
+using Kash.Shared.Application.Dtos;
+using Kash.Application.Interfaces.Repositories;
 using System.Security.Cryptography;
 using Hangfire;
 using Kash.Application.Features.Banca;
+using Kash.Application.Features.ReglasCategorizacion.Commands;
 using Kash.Application.Features.Gastos.Commands;
 using Kash.Application.Features.Ingresos.Commands;
 using Kash.Application.Features.Movimientos.Commands.Confirm;
@@ -44,6 +47,8 @@ public sealed class BancaService : IBancaService
     private const int DiasSinConfirmar = 5;
     private const int DiasRevisionSinConfirmar = 60;
     private const int DiasAutomaticosRecientes = 7;
+    /// <summary>Veces que un comercio tiene que estar clasificado igual para proponer (o crear) su regla.</summary>
+    private const int VecesParaRegla = 2;
     private const decimal ToleranciaSaldo = 0.005m;
 
     private readonly KashDbContext _db;
@@ -56,6 +61,7 @@ public sealed class BancaService : IBancaService
     private readonly ILogger<BancaService> _logger;
     private readonly ICacheService _cacheService;
     private readonly IMovimientoBulkCreator _bulkCreator;
+    private readonly IReglaCategorizacionReadRepository _reglas;
 
     public BancaService(
         KashDbContext db,
@@ -67,10 +73,12 @@ public sealed class BancaService : IBancaService
         IBackgroundJobClient backgroundJobs,
         ILogger<BancaService> logger,
         ICacheService cacheService,
-        IMovimientoBulkCreator bulkCreator)
+        IMovimientoBulkCreator bulkCreator,
+        IReglaCategorizacionReadRepository reglas)
     {
         _cacheService = cacheService;
         _bulkCreator = bulkCreator;
+        _reglas = reglas;
         _db = db;
         _client = client;
         _protector = dataProtection.CreateProtector("Kash.Banca.ClavePrivada.v1");
@@ -637,7 +645,8 @@ public sealed class BancaService : IBancaService
                         Importe = Math.Abs(m.Importe),
                         EsGasto = m.Importe < 0,
                         FechaLectura = DateTime.UtcNow,
-                        Provisional = m.Provisional
+                        Provisional = m.Provisional,
+                        Mcc = m.Mcc
                     });
                     nuevos++;
                 }
@@ -725,9 +734,10 @@ public sealed class BancaService : IBancaService
                 join x in _db.BancaConexiones on c.ConexionId equals x.Id
                 where m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && c.CuentaKashId != null
                 orderby m.Fecha descending
-                select new { m.Id, m.Fecha, m.Descripcion, m.Importe, m.EsGasto, CuentaKashId = c.CuentaKashId!.Value, x.Banco, m.Provisional })
+                select new { m.Id, m.Fecha, m.Descripcion, m.Importe, m.EsGasto, CuentaKashId = c.CuentaKashId!.Value, x.Banco, m.Provisional, m.Mcc })
             .AsNoTracking().ToListAsync(ct);
         var provisionales = pendientes.Where(p => p.Provisional).Select(p => p.Id.ToString()).ToHashSet();
+        var mccs = pendientes.Where(p => p.Mcc is not null).ToDictionary(p => p.Id.ToString(), p => p.Mcc!);
 
         // Parejas salida/entrada entre dos cuentas tuyas: mismo importe y como mucho 2 días de diferencia.
         // ponytail: emparejado voraz O(n²) por la fecha más cercana; la bandeja tiene pocos cientos de filas.
@@ -757,11 +767,34 @@ public sealed class BancaService : IBancaService
         var propuestas = await _propuesta.ProponerAsync(usuarioId, lineas, new ValoresPorDefecto(), ct);
         var bancos = pendientes.ToDictionary(p => p.Id.ToString(), p => p.Banco);
 
+        // Categorías del usuario, para proponer por MCC solo las que ya tiene.
+        var categoriasUsuario = mccs.Count == 0 ? new Dictionary<string, string>() : await CategoriasUsuarioAsync(usuarioId, ct);
+        var sinClasificar = new ValoresPorDefecto().CategoriaGastoNombre;
+        var cuentaDe = pendientes.ToDictionary(p => p.Id.ToString(), p => p.CuentaKashId);
+        var nombresCuentas = cuentasKash.ToDictionary(c => c.Key, c => c.Value.Nombre);
+
         return Result.Success<IReadOnlyList<MovimientoBancoPendiente>>(propuestas
-            .Select(p => new MovimientoBancoPendiente(
-                p.Id, bancos[p.Id], p.Fecha, p.Descripcion, p.Importe, p.Tipo, p.CuentaNombre, p.CategoriaNombre,
-                p.ConceptoNombre, p.FormaPagoNombre, p.ProveedorNombre, p.EsDuplicado, p.ReglaAplicada, p.ReglaPatron, p.SugerenciaOrigen,
-                parejas.GetValueOrDefault(p.Id), provisionales.Contains(p.Id)))
+            .Select(p =>
+            {
+                var esGasto = p.Tipo == "gasto";
+                var contraparte = PatronBanco.Contraparte(p.Descripcion);
+                // Sin regla ni historial: el tipo de comercio que manda el banco.
+                var categoria = !p.ReglaAplicada && p.SugerenciaOrigen is null && esGasto && p.CategoriaNombre == sinClasificar
+                    && mccs.TryGetValue(p.Id, out var mcc) && CategoriaMcc.Proponer(mcc, categoriasUsuario) is { } porMcc
+                    ? porMcc
+                    : p.CategoriaNombre;
+                var pareja = parejas.GetValueOrDefault(p.Id);
+                var mencionada = pareja is null && cuentaDe.TryGetValue(p.Id, out var propia)
+                    ? PatronBanco.CuentaMencionada(p.Descripcion, propia, nombresCuentas) : null;
+                return new MovimientoBancoPendiente(
+                    p.Id, bancos[p.Id], p.Fecha, p.Descripcion, p.Importe, p.Tipo, p.CuentaNombre, categoria,
+                    p.ConceptoNombre, p.FormaPagoNombre,
+                    // El comercio que manda el banco es el proveedor, si no hay uno mejor.
+                    p.ProveedorNombre ?? (esGasto ? contraparte : null),
+                    p.EsDuplicado, p.ReglaAplicada, p.ReglaPatron, p.SugerenciaOrigen,
+                    pareja, provisionales.Contains(p.Id), PatronBanco.Sugerido(p.Descripcion), contraparte,
+                    mencionada, mencionada is { } m ? nombresCuentas[m] : null);
+            })
             .ToList());
     }
 
@@ -837,15 +870,15 @@ public sealed class BancaService : IBancaService
         // ponytail: las fechas se filtran en memoria (FechaRegistro es un value object sin comparación en SQL);
         // trae todo el historial de esas cuentas. Si pesa, pasar esta consulta a Dapper con el rango de fechas.
         var gastos = await _db.Set<Gasto>().AsNoTracking().Where(g => g.UsuarioId == usuario && ids.Contains(g.CuentaId))
-            .Select(g => new { g.Id, g.CuentaId, g.Fecha, g.Importe }).ToListAsync(ct);
+            .Select(g => new { g.Id, g.CuentaId, g.Fecha, g.Importe, g.ConceptoId }).ToListAsync(ct);
         var ingresos = await _db.Set<Ingreso>().AsNoTracking().Where(i => i.UsuarioId == usuario && ids.Contains(i.CuentaId))
-            .Select(i => new { i.Id, i.CuentaId, i.Fecha, i.Importe }).ToListAsync(ct);
+            .Select(i => new { i.Id, i.CuentaId, i.Fecha, i.Importe, i.ConceptoId }).ToListAsync(ct);
         var traspasos = await _db.Set<Traspaso>().AsNoTracking()
             .Where(t => t.UsuarioId == usuario && (ids.Contains(t.CuentaOrigenId) || ids.Contains(t.CuentaDestinoId)))
             .Select(t => new { t.Id, t.CuentaOrigenId, t.CuentaDestinoId, t.Fecha, t.Importe }).ToListAsync(ct);
 
-        var candidatos = gastos.Select(g => new CandidatoEmparejado(g.Id.Value, true, g.CuentaId.Value, g.Fecha.Valor.Date, g.Importe.Valor))
-            .Concat(ingresos.Select(i => new CandidatoEmparejado(i.Id.Value, false, i.CuentaId.Value, i.Fecha.Valor.Date, i.Importe.Valor)))
+        var candidatos = gastos.Select(g => new CandidatoEmparejado(g.Id.Value, true, g.CuentaId.Value, g.Fecha.Valor.Date, g.Importe.Valor, g.ConceptoId.Value))
+            .Concat(ingresos.Select(i => new CandidatoEmparejado(i.Id.Value, false, i.CuentaId.Value, i.Fecha.Valor.Date, i.Importe.Valor, i.ConceptoId.Value)))
             .Concat(traspasos.Select(t => new CandidatoEmparejado(t.Id.Value, true, t.CuentaOrigenId.Value, t.Fecha.Valor.Date, t.Importe.Valor)))
             .Concat(traspasos.Select(t => new CandidatoEmparejado(t.Id.Value, false, t.CuentaDestinoId.Value, t.Fecha.Valor.Date, t.Importe.Valor)))
             .Where(c => c.Fecha >= desde && c.Fecha <= hasta && !usados.Contains((c.Id, c.EsGasto)))
@@ -853,6 +886,7 @@ public sealed class BancaService : IBancaService
 
         var nombres = await NombresCuentasKashAsync(usuarioId, ct);
         var emparejados = new List<MovimientoBancoResumen>();
+        var conConcepto = new List<(BancaMovimientoRecord Movimiento, Guid ConceptoId)>();
         foreach (var p in pendientes.OrderBy(p => p.Movimiento.Fecha))
         {
             var m = p.Movimiento;
@@ -866,15 +900,25 @@ public sealed class BancaService : IBancaService
             candidatos.Remove(candidato);
             m.Estado = BancaMovimientoRecord.EstadoEmparejado;
             m.MovimientoKashId = candidato.Id;
+            if (candidato.ConceptoId is { } conceptoId) conConcepto.Add((m, conceptoId));
             emparejados.Add(new MovimientoBancoResumen(m.Id, m.Fecha, m.Descripcion, m.Importe, m.EsGasto ? "gasto" : "ingreso",
                 nombres.TryGetValue(p.KashId, out var n) ? n.Nombre : ""));
+        }
+
+        // Cómo lo tenía clasificado el usuario: alimenta las sugerencias de reglas.
+        if (conConcepto.Count > 0)
+        {
+            var clasificacion = await ClasificacionConceptosAsync(conConcepto.Select(c => c.ConceptoId).Distinct().ToList(), ct);
+            foreach (var (movimiento, conceptoId) in conConcepto)
+                if (clasificacion.TryGetValue(conceptoId, out var cl))
+                    (movimiento.CategoriaNombre, movimiento.ConceptoNombre) = cl;
         }
 
         if (emparejados.Count > 0) await _db.SaveChangesAsync(ct);
         return Result.Success<IReadOnlyList<MovimientoBancoResumen>>(emparejados);
     }
 
-    private sealed record CandidatoEmparejado(Guid Id, bool EsGasto, Guid CuentaId, DateTime Fecha, decimal Importe);
+    private sealed record CandidatoEmparejado(Guid Id, bool EsGasto, Guid CuentaId, DateTime Fecha, decimal Importe, Guid? ConceptoId = null);
 
     /// <summary>¿La cuenta de Kash tiene ya gastos, ingresos o traspasos? (= el usuario la lleva a mano).</summary>
     private async Task<bool> TieneMovimientosAsync(Guid cuentaKashId, CancellationToken ct)
@@ -886,7 +930,7 @@ public sealed class BancaService : IBancaService
     }
 
     public async Task<Result<ImportarMovimientosResult>> ConfirmarPendientesAsync(
-        Guid usuarioId, IReadOnlyList<MovimientoBancoConfirmar> items, CancellationToken ct = default)
+        Guid usuarioId, IReadOnlyList<MovimientoBancoConfirmar> items, CancellationToken ct = default, bool aprender = false)
     {
         var ids = items.Select(i => i.Id).ToList();
         var pendientes = await _db.BancaMovimientos.AsTracking()
@@ -941,12 +985,215 @@ public sealed class BancaService : IBancaService
             gastoIds.AddRange(resultado.GastoIds ?? []);
             ingresoIds.AddRange(resultado.IngresoIds ?? []);
             pendiente.Estado = BancaMovimientoRecord.EstadoAceptado;
+            pendiente.CategoriaNombre = Recortar200(item.CategoriaNombre);
+            pendiente.ConceptoNombre = Recortar200(item.ConceptoNombre);
             // Así el emparejado no lo toma por un movimiento apuntado a mano.
             pendiente.MovimientoKashId = (resultado.GastoIds ?? []).Concat(resultado.IngresoIds ?? []).FirstOrDefault();
         }
 
         await _db.SaveChangesAsync(ct);
-        return Result.Success(new ImportarMovimientosResult(gastos, ingresos, 0, fallidos, errores, gastoIds, ingresoIds));
+
+        List<string>? reglasCreadas = null;
+        if (aprender && gastos + ingresos > 0)
+        {
+            var patrones = items.Where(i => pendientes.TryGetValue(i.Id, out var m) && m.Estado == BancaMovimientoRecord.EstadoAceptado)
+                .Select(i => PatronBanco.Sugerido(pendientes[i.Id].Descripcion)?.ToLowerInvariant())
+                .Where(x => x is not null).Select(x => x!).ToHashSet();
+            reglasCreadas = await AprenderReglasAsync(usuarioId, patrones, ct);
+        }
+        return Result.Success(new ImportarMovimientosResult(gastos, ingresos, 0, fallidos, errores, gastoIds, ingresoIds, reglasCreadas));
+    }
+
+    public async Task<Result<Guid>> ConfirmarTraspasoUnLadoAsync(Guid usuarioId, Guid movimientoBancoId, Guid cuentaKashId, bool otroLadoIncluido, CancellationToken ct = default)
+    {
+        var lado = await (
+                from m in _db.BancaMovimientos.AsTracking()
+                join c in _db.BancaCuentas on m.CuentaBancoId equals c.Id
+                where m.Id == movimientoBancoId && m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && c.CuentaKashId != null
+                select new { Movimiento = m, KashId = c.CuentaKashId!.Value, c.SaldoFijadoEn })
+            .FirstOrDefaultAsync(ct);
+        if (lado is null) return Result.Failure<Guid>(BancaErrors.NoEncontrado);
+        if (lado.KashId == cuentaKashId) return Result.Failure<Guid>(BancaErrors.NoEsTraspaso);
+
+        var cuentas = await CuentasDelUsuarioAsync(usuarioId, [lado.KashId, cuentaKashId], ct);
+        if (cuentas.Count < 2) return Result.Failure<Guid>(BancaErrors.NoEncontrado);
+        var (vinculada, otra) = (cuentas[lado.KashId], cuentas[cuentaKashId]);
+        var mov = lado.Movimiento;
+        var importe = Cantidad.CreateFromDatabase(mov.Importe);
+
+        var traspaso = CrearTraspaso(mov.EsGasto ? vinculada : otra, mov.EsGasto ? otra : vinculada, importe, mov.Fecha, mov.Descripcion, usuarioId);
+        // Lado del banco: como cualquier pendiente, no mueve el saldo si ya estaba dentro del saldo fijado.
+        if (!(mov.Fecha.Date <= lado.SaldoFijadoEn?.Date))
+            Mover(vinculada, mov.EsGasto ? -mov.Importe : mov.Importe);
+        // La otra cuenta (sin banco) recibe o pierde el dinero, salvo que su saldo ya lo refleje.
+        if (!otroLadoIncluido)
+            Mover(otra, mov.EsGasto ? mov.Importe : -mov.Importe);
+
+        mov.Estado = BancaMovimientoRecord.EstadoAceptado;
+        mov.MovimientoKashId = traspaso.Id.Value;
+        await _db.SaveChangesAsync(ct);
+        await InvalidarTraspasosAsync(usuarioId);
+        return Result.Success(traspaso.Id.Value);
+    }
+
+    public async Task<Result<Guid>> ConvertirEnTraspasoAsync(Guid usuarioId, string tipo, Guid movimientoId, Guid cuentaKashId, bool otroLadoIncluido, CancellationToken ct = default)
+    {
+        var esGasto = string.Equals(tipo, "gasto", StringComparison.OrdinalIgnoreCase);
+        var usuario = UsuarioId.CreateFromDatabase(usuarioId);
+        var original = esGasto
+            ? await _db.Set<Gasto>().AsNoTracking().Where(g => g.Id == GastoId.CreateFromDatabase(movimientoId) && g.UsuarioId == usuario)
+                .Select(g => new { Cuenta = g.CuentaId.Value, g.Importe, g.Fecha, g.Descripcion }).FirstOrDefaultAsync(ct)
+            : await _db.Set<Ingreso>().AsNoTracking().Where(i => i.Id == IngresoId.CreateFromDatabase(movimientoId) && i.UsuarioId == usuario)
+                .Select(i => new { Cuenta = i.CuentaId.Value, i.Importe, i.Fecha, i.Descripcion }).FirstOrDefaultAsync(ct);
+        if (original is null) return Result.Failure<Guid>(BancaErrors.NoEncontrado);
+        if (original.Cuenta == cuentaKashId) return Result.Failure<Guid>(BancaErrors.NoEsTraspaso);
+        if ((await CuentasDelUsuarioAsync(usuarioId, [original.Cuenta, cuentaKashId], ct)).Count < 2)
+            return Result.Failure<Guid>(BancaErrors.NoEncontrado);
+
+        // El borrado normal (a la papelera) revierte su efecto en el saldo de su cuenta.
+        var borrado = esGasto
+            ? await _sender.Send(new DeleteGastoCommand(movimientoId), ct)
+            : await _sender.Send(new DeleteIngresoCommand(movimientoId), ct);
+        if (borrado.IsFailure) return Result.Failure<Guid>(borrado.Error);
+
+        var cuentas = await CuentasDelUsuarioAsync(usuarioId, [original.Cuenta, cuentaKashId], ct);
+        var (suya, otra) = (cuentas[original.Cuenta], cuentas[cuentaKashId]);
+        var traspaso = CrearTraspaso(esGasto ? suya : otra, esGasto ? otra : suya, original.Importe, original.Fecha.Valor,
+            original.Descripcion?._Value, usuarioId);
+        // Su cuenta vuelve a quedar como estaba (el dinero salió o entró igual, ahora como traspaso)...
+        Mover(suya, esGasto ? -original.Importe.Valor : original.Importe.Valor);
+        // ...y la otra recibe o pierde ese dinero, salvo que su saldo ya lo refleje.
+        if (!otroLadoIncluido)
+            Mover(otra, esGasto ? original.Importe.Valor : -original.Importe.Valor);
+
+        // Si venía del banco, ese movimiento pasa a apuntar al traspaso (sigue "confirmado por el banco").
+        foreach (var r in await _db.BancaMovimientos.AsTracking().Where(m => m.UsuarioId == usuarioId && m.MovimientoKashId == movimientoId).ToListAsync(ct))
+            r.MovimientoKashId = traspaso.Id.Value;
+
+        await _db.SaveChangesAsync(ct);
+        await InvalidarTraspasosAsync(usuarioId);
+        await _cacheService.RemoveAsync($"list_version:{(esGasto ? "Gasto" : "Ingreso")}:{usuarioId}");
+        return Result.Success(traspaso.Id.Value);
+    }
+
+    private Traspaso CrearTraspaso(Cuenta origen, Cuenta destino, Cantidad importe, DateTime fecha, string? descripcion, Guid usuarioId)
+    {
+        var traspaso = Traspaso.Create(origen.Id, destino.Id, importe, FechaRegistro.CreateFromDatabase(fecha.Date),
+            UsuarioId.CreateFromDatabase(usuarioId), string.IsNullOrWhiteSpace(descripcion) ? null : new Descripcion(descripcion));
+        // El saldo se aplica a mano, lado a lado (el evento movería los dos sin mirar qué ya estaba incluido).
+        traspaso.ClearDomainEvents();
+        _db.Add(traspaso);
+        return traspaso;
+    }
+
+    private static void Mover(Cuenta cuenta, decimal importe)
+    {
+        if (importe > 0) cuenta.Depositar(Cantidad.CreateFromDatabase(importe));
+        else if (importe < 0) cuenta.Retirar(Cantidad.CreateFromDatabase(-importe));
+    }
+
+    private async Task<Dictionary<Guid, Cuenta>> CuentasDelUsuarioAsync(Guid usuarioId, Guid[] ids, CancellationToken ct)
+    {
+        var usuario = UsuarioId.CreateFromDatabase(usuarioId);
+        var vo = ids.Select(CuentaId.CreateFromDatabase).ToList();
+        return await _db.Set<Cuenta>().AsTracking().Where(c => vo.Contains(c.Id) && c.UsuarioId == usuario).ToDictionaryAsync(c => c.Id.Value, ct);
+    }
+
+    private async Task InvalidarTraspasosAsync(Guid usuarioId)
+    {
+        await _cacheService.RemoveAsync($"list_version:Traspaso:{usuarioId}");
+        await _cacheService.RemoveAsync($"list_version:Cuenta:{usuarioId}");
+    }
+
+    public async Task<Result<IReadOnlyList<SugerenciaRegla>>> GetSugerenciasReglasAsync(Guid usuarioId, CancellationToken ct = default)
+        => Result.Success<IReadOnlyList<SugerenciaRegla>>(await CalcularSugerenciasAsync(usuarioId, null, ct));
+
+    /// <summary>
+    /// Comercios que el usuario ha clasificado siempre igual (al menos <see cref="VecesParaRegla"/> veces, aceptados desde la
+    /// bandeja o emparejados con lo que apuntó a mano) y que ninguna regla cubre todavía.
+    /// </summary>
+    private async Task<List<SugerenciaRegla>> CalcularSugerenciasAsync(Guid usuarioId, ISet<string>? soloPatrones, CancellationToken ct)
+    {
+        var filas = await _db.BancaMovimientos.AsNoTracking()
+            .Where(m => m.UsuarioId == usuarioId && !m.Provisional && m.CategoriaNombre != null && m.ConceptoNombre != null
+                && (m.Estado == BancaMovimientoRecord.EstadoAceptado || m.Estado == BancaMovimientoRecord.EstadoEmparejado))
+            .Select(m => new { m.Descripcion, m.EsGasto, m.CategoriaNombre, m.ConceptoNombre })
+            .ToListAsync(ct);
+        var reglas = (await _reglas.GetActivasOrdenadasAsync(usuarioId, ct)).ToList();
+        var sinClasificar = new ValoresPorDefecto().CategoriaGastoNombre;
+
+        return filas
+            .Select(f => (Patron: PatronBanco.Sugerido(f.Descripcion), Fila: f))
+            .Where(x => x.Patron is not null && (soloPatrones is null || soloPatrones.Contains(x.Patron.ToLowerInvariant())))
+            .GroupBy(x => (x.Patron!.ToLowerInvariant(), x.Fila.EsGasto))
+            .Where(g => g.Count() >= VecesParaRegla)
+            .Select(g =>
+            {
+                var clasificaciones = g.Select(x => (x.Fila.CategoriaNombre!.Trim().ToLowerInvariant(), x.Fila.ConceptoNombre!.Trim().ToLowerInvariant())).Distinct().Count();
+                var primera = g.First();
+                var tipo = primera.Fila.EsGasto ? "gasto" : "ingreso";
+                if (clasificaciones != 1 || primera.Fila.CategoriaNombre!.Equals(sinClasificar, StringComparison.OrdinalIgnoreCase)
+                    || CubiertaPorRegla(reglas, primera.Fila.Descripcion, tipo))
+                    return null;
+                return new SugerenciaRegla(primera.Patron!, tipo, primera.Fila.CategoriaNombre!.Trim(), primera.Fila.ConceptoNombre!.Trim(),
+                    primera.Fila.EsGasto ? PatronBanco.Contraparte(primera.Fila.Descripcion) : null, g.Count(), primera.Fila.Descripcion);
+            })
+            .Where(s => s is not null).Select(s => s!)
+            .OrderByDescending(s => s.Veces)
+            .ToList();
+    }
+
+    /// <summary>Crea las reglas de los comercios recién aceptados que ya se han clasificado igual las veces suficientes.</summary>
+    private async Task<List<string>> AprenderReglasAsync(Guid usuarioId, ISet<string> patrones, CancellationToken ct)
+    {
+        var creadas = new List<string>();
+        if (patrones.Count == 0) return creadas;
+        try
+        {
+            foreach (var s in await CalcularSugerenciasAsync(usuarioId, patrones, ct))
+            {
+                var r = await _sender.Send(new CreateReglaCategorizacionCommand
+                {
+                    Patron = s.Patron, Tipo = s.Tipo, CategoriaNombre = s.CategoriaNombre, ConceptoNombre = s.ConceptoNombre,
+                    ProveedorNombre = s.ProveedorNombre, UsuarioId = usuarioId
+                }, ct);
+                if (r.IsSuccess) creadas.Add($"{s.Patron} → {s.CategoriaNombre}");
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Los movimientos ya están creados: si falla aprender la regla, se propondrá en "sugerencias".
+            _logger.LogWarning(ex, "No se pudieron crear reglas automáticas para {UsuarioId}", usuarioId);
+        }
+        return creadas;
+    }
+
+    private static bool CubiertaPorRegla(IEnumerable<ReglaCategorizacionDto> reglas, string descripcion, string tipo)
+        => reglas.Any(r => (string.IsNullOrEmpty(r.Tipo) || r.Tipo.Equals(tipo, StringComparison.OrdinalIgnoreCase))
+            && r.Patron.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Any(p => descripcion.Contains(p, StringComparison.OrdinalIgnoreCase)));
+
+    private static string? Recortar200(string? texto) => texto is null ? null : texto.Trim() is var t && t.Length > 200 ? t[..200] : texto.Trim();
+
+    /// <summary>Concepto → (categoría, concepto) por nombre.</summary>
+    private async Task<Dictionary<Guid, (string Categoria, string Concepto)>> ClasificacionConceptosAsync(List<Guid> conceptoIds, CancellationToken ct)
+    {
+        var ids = conceptoIds.Select(ConceptoId.CreateFromDatabase).ToList();
+        var conceptos = await _db.Set<Concepto>().AsNoTracking().Where(c => ids.Contains(c.Id))
+            .Select(c => new { c.Id, c.Nombre, c.CategoriaId }).ToListAsync(ct);
+        var categoriaIds = conceptos.Select(c => c.CategoriaId).Distinct().ToList();
+        var categorias = await _db.Set<Categoria>().AsNoTracking().Where(c => categoriaIds.Contains(c.Id))
+            .Select(c => new { c.Id, c.Nombre }).ToDictionaryAsync(c => c.Id.Value, c => c.Nombre.Value, ct);
+        return conceptos.Where(c => categorias.ContainsKey(c.CategoriaId.Value))
+            .ToDictionary(c => c.Id.Value, c => (categorias[c.CategoriaId.Value], c.Nombre.Value));
+    }
+
+    /// <summary>Categorías del usuario: nombre en minúsculas → nombre tal cual.</summary>
+    private async Task<Dictionary<string, string>> CategoriasUsuarioAsync(Guid usuarioId, CancellationToken ct)
+    {
+        var usuario = UsuarioId.CreateFromDatabase(usuarioId);
+        var nombres = await _db.Set<Categoria>().AsNoTracking().Where(c => c.IdUsuario == usuario).Select(c => c.Nombre).ToListAsync(ct);
+        return nombres.Select(n => n.Value).GroupBy(n => n.ToLowerInvariant()).ToDictionary(g => g.Key, g => g.First());
     }
 
     /// <summary>
@@ -964,7 +1211,8 @@ public sealed class BancaService : IBancaService
                 .Select(m => m.Id).ToListAsync(ct))
             .ToHashSet();
         var claros = bandeja.Value
-            .Where(p => p.ReglaAplicada && !p.EsDuplicado && !p.Provisional && p.TraspasoConId is null && !excluidos.Contains(Guid.Parse(p.Id)))
+            .Where(p => p.ReglaAplicada && !p.EsDuplicado && !p.Provisional && p.TraspasoConId is null && p.TraspasoCuentaId is null
+                && !excluidos.Contains(Guid.Parse(p.Id)))
             .Select(p => new MovimientoBancoConfirmar(Guid.Parse(p.Id), p.Fecha, p.Descripcion, p.Importe, p.Tipo, p.CuentaNombre,
                 p.CategoriaNombre, p.ConceptoNombre, p.FormaPagoNombre, p.ProveedorNombre))
             .ToList();

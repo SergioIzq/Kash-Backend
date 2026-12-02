@@ -104,6 +104,11 @@ public sealed class BancaMovimientoRecord
     public bool SinAuto { get; set; }
     /// <summary>El banco aún no lo ha contabilizado (PDNG): puede cambiar o desaparecer.</summary>
     public bool Provisional { get; set; }
+    /// <summary>Código de comercio (MCC) si el banco lo manda: propone categoría para comercios nuevos.</summary>
+    public string? Mcc { get; set; }
+    /// <summary>Cómo lo clasificó el usuario (al aceptarlo, o el movimiento de Kash con el que se emparejó): de aquí salen las reglas.</summary>
+    public string? CategoriaNombre { get; set; }
+    public string? ConceptoNombre { get; set; }
 
     public const string EstadoPendiente = "pendiente";
     /// <summary>Ya estaba registrado en Kash (mismo importe y tipo, ±3 días): no se crea de nuevo.</summary>

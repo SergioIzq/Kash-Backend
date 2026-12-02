@@ -421,6 +421,146 @@ public sealed class BancaTests : IAsyncLifetime
         Assert.False(pago.Provisional);
     }
 
+    // ---------- Clasificar sin buscar ----------
+
+    [Fact]
+    public async Task La_bandeja_trae_el_comercio_como_proveedor_y_un_patron_para_la_regla()
+    {
+        _banco.Extra.Add(new("tx-amz", DateTime.Today, -30m, "AMAZON · PEDIDO 405-123"));
+        await ConectarYVincular();
+
+        var amazon = (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion.StartsWith("AMAZON"));
+
+        Assert.Equal(("AMAZON", "AMAZON", "AMAZON"), (amazon.ProveedorNombre, amazon.PatronSugerido, amazon.Contraparte));
+    }
+
+    [Fact]
+    public async Task Sin_regla_ni_historial_la_categoria_sale_del_tipo_de_comercio_si_el_usuario_la_tiene()
+    {
+        _banco.Extra.Add(new("tx-bar", DateTime.Today, -12m, "BAR PEPE · TPV", Mcc: "5812"));
+        await CrearCategoria("Restaurantes");
+        await ConectarYVincular();
+
+        var bar = (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion.StartsWith("BAR PEPE"));
+
+        Assert.Equal("Restaurantes", bar.CategoriaNombre);
+    }
+
+    [Fact]
+    public async Task Al_clasificar_igual_dos_veces_el_mismo_comercio_Kash_crea_la_regla()
+    {
+        _banco.Extra.Add(new("tx-amz-1", DateTime.Today, -30m, "AMAZON · PEDIDO 1"));
+        _banco.Extra.Add(new("tx-amz-2", DateTime.Today, -15m, "AMAZON · PEDIDO 2"));
+        await ConectarYVincular();
+        var amazon = (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Where(p => p.Descripcion.StartsWith("AMAZON")).ToList();
+
+        var primera = await Banca(s => s.ConfirmarPendientesAsync(Usuario, [Confirmar(amazon[0]) with { CategoriaNombre = "Compras", ConceptoNombre = "Online" }], aprender: true));
+        var segunda = await Banca(s => s.ConfirmarPendientesAsync(Usuario, [Confirmar(amazon[1]) with { CategoriaNombre = "Compras", ConceptoNombre = "Online" }], aprender: true));
+
+        Assert.Empty(primera.Value.ReglasCreadas ?? []);
+        Assert.Equal(["AMAZON → Compras"], segunda.Value.ReglasCreadas);
+        await using var scope = _sp.CreateAsyncScope();
+        var regla = await scope.ServiceProvider.GetRequiredService<KashDbContext>().Set<ReglaCategorizacion>().SingleAsync();
+        Assert.Equal(("AMAZON", "gasto"), (regla.Patron, regla.Tipo));
+    }
+
+    [Theory]
+    [InlineData("Compras", 1)]  // siempre igual: se sugiere
+    [InlineData("Ocio", 0)]     // clasificado de dos formas: no
+    public async Task Sugiere_reglas_solo_para_comercios_clasificados_siempre_igual(string segundaCategoria, int esperadas)
+    {
+        _banco.Extra.Add(new("tx-amz-1", DateTime.Today, -30m, "AMAZON · PEDIDO 1"));
+        _banco.Extra.Add(new("tx-amz-2", DateTime.Today, -15m, "AMAZON · PEDIDO 2"));
+        await ConectarYVincular();
+        var amazon = (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Where(p => p.Descripcion.StartsWith("AMAZON")).ToList();
+        await Banca(s => s.ConfirmarPendientesAsync(Usuario, [
+            Confirmar(amazon[0]) with { CategoriaNombre = "Compras", ConceptoNombre = "Online" },
+            Confirmar(amazon[1]) with { CategoriaNombre = segundaCategoria, ConceptoNombre = "Online" }]));
+
+        var sugerencias = (await Banca(s => s.GetSugerenciasReglasAsync(Usuario))).Value;
+
+        Assert.Equal(esperadas, sugerencias.Count);
+        if (esperadas == 1)
+            Assert.Equal(("AMAZON", "gasto", "Compras", "Online", "AMAZON", 2), (sugerencias[0].Patron, sugerencias[0].Tipo, sugerencias[0].CategoriaNombre, sugerencias[0].ConceptoNombre, sugerencias[0].ProveedorNombre, sugerencias[0].Veces));
+    }
+
+    [Fact]
+    public async Task Al_emparejar_se_anota_como_lo_tenia_clasificado_el_usuario()
+    {
+        await ConectarYVincular();
+        var categoria = await CrearCategoria("Alimentación");
+        var concepto = await CrearConcepto("Supermercado", categoria);
+        await CrearGastoKash(await CuentaKashVinculada(), 23.45m, DateTime.Today, concepto);
+
+        await Banca(s => s.EmparejarPendientesAsync(Usuario));
+
+        await using var scope = _sp.CreateAsyncScope();
+        var mercadona = await scope.ServiceProvider.GetRequiredService<KashDbContext>().BancaMovimientos.SingleAsync(m => m.Descripcion == "COMPRA MERCADONA");
+        Assert.Equal(("Alimentación", "Supermercado"), (mercadona.CategoriaNombre, mercadona.ConceptoNombre));
+    }
+
+    // ---------- Traspasos con cuentas sin banco vinculado ----------
+
+    [Fact]
+    public async Task Si_la_descripcion_nombra_otra_cuenta_tuya_se_propone_como_traspaso_y_no_se_acepta_solo()
+    {
+        _banco.Extra.Add(new("tx-tr", DateTime.Today, -1076.59m, "TRANSFERENCIA REALIZADA · TRADE REPUBLIC BANK GMBH"));
+        _reglas.Reglas.Add(new ReglaCategorizacionDto { Id = Guid.NewGuid(), Patron = "transferencia", Tipo = "gasto", CategoriaNombre = "Trabajo", Activo = true });
+        var trade = await CrearCuentaKash(Usuario, "Efectivo Trade Republic");
+        await ConectarYVincular(prepararCuenta: async _ => await Banca(s => s.SetAutoAceptarAsync(Usuario, true)));
+
+        var pendientes = (await Banca(s => s.GetPendientesAsync(Usuario))).Value;
+
+        var transferencia = pendientes.Single(p => p.Descripcion.StartsWith("TRANSFERENCIA"));
+        Assert.Equal((trade, "Efectivo Trade Republic"), (transferencia.TraspasoCuentaId, transferencia.TraspasoCuentaNombre));
+        Assert.DoesNotContain(_creador.Creados, c => c.Descripcion!.StartsWith("TRANSFERENCIA")); // con regla, pero no se crea como gasto
+        Assert.Null(pendientes.Single(p => p.Descripcion == "COMPRA MERCADONA").TraspasoCuentaId);
+    }
+
+    [Theory]
+    [InlineData(false, 2576.59)] // Trade Republic no lo tenía: suma
+    [InlineData(true, 1500)]     // su saldo ya lo incluía: no se toca
+    public async Task Un_pendiente_suelto_se_acepta_como_traspaso_a_una_cuenta_sin_banco(bool otroLadoIncluido, decimal saldoTrade)
+    {
+        _banco.Extra.Add(new("tx-tr", DateTime.Today, -1076.59m, "TRANSFERENCIA REALIZADA · TRADE REPUBLIC BANK GMBH"));
+        var trade = await CrearCuentaKash(Usuario, "Efectivo Trade Republic");
+        await ConectarYVincular();
+        var pendiente = (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion.StartsWith("TRANSFERENCIA"));
+
+        var r = await Banca(s => s.ConfirmarTraspasoUnLadoAsync(Usuario, Guid.Parse(pendiente.Id), trade, otroLadoIncluido));
+
+        Assert.True(r.IsSuccess);
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        var traspaso = await db.Set<Traspaso>().SingleAsync();
+        Assert.Equal((trade, 1076.59m), (traspaso.CuentaDestinoId.Value, traspaso.Importe.Valor));
+        var saldos = await db.Set<Cuenta>().ToDictionaryAsync(c => c.Nombre.Value, c => c.Saldo.Valor);
+        Assert.Equal(1523.40m, saldos["Mi cuenta"]); // del día del saldo fijado: ya estaba dentro
+        Assert.Equal(saldoTrade, saldos["Efectivo Trade Republic"]);
+        Assert.Empty(_creador.Creados);
+        Assert.DoesNotContain((await Banca(s => s.GetPendientesAsync(Usuario))).Value, p => p.Id == pendiente.Id);
+    }
+
+    [Fact]
+    public async Task Un_gasto_ya_creado_se_convierte_en_traspaso()
+    {
+        await ConectarYVincular();
+        var miCuenta = await CuentaKashVinculada();
+        var trade = await CrearCuentaKash(Usuario, "Efectivo Trade Republic");
+        var gasto = await CrearGastoKash(miCuenta, 50m, DateTime.Today);
+
+        Assert.Equal("General.NotFound", (await Banca(s => s.ConvertirEnTraspasoAsync(Otro, "gasto", gasto, trade, false))).Error.Code);
+        Assert.Equal("Banca.NoEsTraspaso", (await Banca(s => s.ConvertirEnTraspasoAsync(Usuario, "gasto", gasto, miCuenta, false))).Error.Code);
+        var r = await Banca(s => s.ConvertirEnTraspasoAsync(Usuario, "gasto", gasto, trade, false));
+
+        Assert.True(r.IsSuccess);
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        Assert.False(await db.Set<Gasto>().AnyAsync()); // a la papelera
+        var traspaso = await db.Set<Traspaso>().SingleAsync();
+        Assert.Equal((miCuenta, trade, 50m), (traspaso.CuentaOrigenId.Value, traspaso.CuentaDestinoId.Value, traspaso.Importe.Valor));
+    }
+
     // ---------- Traspasos entre cuentas propias ----------
 
     [Fact]
@@ -683,11 +823,31 @@ public sealed class BancaTests : IAsyncLifetime
     private async Task<Guid> CuentaKashVinculada()
         => (await Banca(s => s.GetConexionesAsync(Usuario))).Value.Single().Cuentas[0].CuentaKashId!.Value;
 
-    private async Task<Guid> CrearGastoKash(Guid cuentaKash, decimal importe, DateTime fecha)
+    private async Task<Guid> CrearCategoria(string nombre)
     {
         await using var scope = _sp.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
-        var gasto = Gasto.Create(Cantidad.CreateFromDatabase(importe), FechaRegistro.CreateFromDatabase(fecha), ConceptoId.CreateFromDatabase(Guid.NewGuid()),
+        var categoria = Categoria.Create(Nombre.CreateFromDatabase(nombre), UsuarioId.CreateFromDatabase(Usuario));
+        db.Add(categoria);
+        await db.SaveChangesAsync();
+        return categoria.Id.Value;
+    }
+
+    private async Task<Guid> CrearConcepto(string nombre, Guid categoria)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        var concepto = Concepto.Create(Nombre.CreateFromDatabase(nombre), CategoriaId.CreateFromDatabase(categoria), UsuarioId.CreateFromDatabase(Usuario));
+        db.Add(concepto);
+        await db.SaveChangesAsync();
+        return concepto.Id.Value;
+    }
+
+    private async Task<Guid> CrearGastoKash(Guid cuentaKash, decimal importe, DateTime fecha, Guid? concepto = null)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        var gasto = Gasto.Create(Cantidad.CreateFromDatabase(importe), FechaRegistro.CreateFromDatabase(fecha), ConceptoId.CreateFromDatabase(concepto ?? Guid.NewGuid()),
             null, null, CuentaId.CreateFromDatabase(cuentaKash), FormaPagoId.CreateFromDatabase(Guid.NewGuid()), UsuarioId.CreateFromDatabase(Usuario), null);
         db.Add(gasto);
         await db.SaveChangesAsync();

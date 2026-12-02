@@ -67,7 +67,17 @@ public sealed record MovimientoBancoPendiente(
     /// <summary>Id del pendiente que forma pareja con este (mismo importe, signo contrario, otra cuenta tuya): un traspaso.</summary>
     string? TraspasoConId = null,
     /// <summary>El banco aún no lo ha contabilizado: puede cambiar de importe o desaparecer.</summary>
-    bool Provisional = false);
+    bool Provisional = false,
+    /// <summary>Texto estable para crear una regla ("MERCADONA"); agrupa la bandeja por comercio.</summary>
+    string? PatronSugerido = null,
+    /// <summary>Comercio o persona que manda el banco (null si no viene o está enmascarado).</summary>
+    string? Contraparte = null,
+    /// <summary>Otra cuenta tuya que menciona la descripción: probablemente un traspaso a o desde ella.</summary>
+    Guid? TraspasoCuentaId = null,
+    string? TraspasoCuentaNombre = null);
+
+/// <summary>Regla que Kash propone porque ese comercio se ha clasificado siempre igual.</summary>
+public sealed record SugerenciaRegla(string Patron, string Tipo, string CategoriaNombre, string ConceptoNombre, string? ProveedorNombre, int Veces, string Ejemplo);
 
 /// <summary>Los campos de MovimientoConfirmar del importador más el id del pendiente.</summary>
 public sealed record MovimientoBancoConfirmar(

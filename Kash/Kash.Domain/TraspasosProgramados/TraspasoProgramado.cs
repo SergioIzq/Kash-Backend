@@ -116,7 +116,9 @@ public sealed class TraspasoProgramado : AbsEntity<TraspasoProgramadoId>
         if (importe.Valor <= 0)
             return Result.Failure(Error.Validation("El importe debe ser mayor a cero."));
 
-        if (fechaEjecucion < DateTime.Today)
+        // Solo si se cambia: la fecha guardada es el inicio de la recurrencia y, tras la primera
+        // ejecución, siempre queda en el pasado. Exigirla futura bloqueaba cualquier edición.
+        if (fechaEjecucion < DateTime.Today && fechaEjecucion.Date != FechaEjecucion.Date)
             return Result.Failure(Error.Validation("La fecha de ejecución debe ser futura."));
 
         // Guardar valores anteriores para el evento
