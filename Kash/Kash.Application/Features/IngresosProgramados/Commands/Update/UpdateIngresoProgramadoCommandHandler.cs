@@ -201,7 +201,8 @@ public sealed class UpdateIngresoProgramadoCommandHandler
             await _jobSchedulingService.UpdateRecurringJobAsync(
                 entity.HangfireJobId,
                 entity.FechaEjecucion,
-                entity.Frecuencia.Value,
+                // Hangfire espera una expresión cron ("0 0 1 * *"), no la frecuencia ("Mensual"): igual que al crear.
+                CreateIngresoProgramadoCommandHandler.ConvertToCronExpression(entity.Frecuencia.Value, entity.FechaEjecucion),
                 () => ExecuteIngresoProgramadoAsync(new Guid(entity.HangfireJobId)));
         }
         else
