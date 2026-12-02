@@ -18,10 +18,11 @@ public sealed class TradeRepublicPdfParser : IInversionParser
         @"FECHA\s*(\d{2}\.\d{2}\.\d{4})",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    // Fila completa de la tabla. Texto real:
+    // Fila completa de la tabla. Textos reales:
     // "IMPORTECore S&P 500 USD (Acc)ISIN: IE00B5BMR0872,698559626,26 EUR1.690,00 EUR"
+    // "IMPORTEMSCI World Quality USD (Acc)ISIN: IE00BL25JL357,263043 tít.82,61 EUR600,00 EUR"
     private static readonly Regex FilaTablaRegex = new(
-        @"IMPORTE\s*(.+?)ISIN:\s*([A-Z]{2}[A-Z0-9]{10})(\d+[,]\d{1,6}|\d+)([\d.]+[,]\d+)\s+(EUR|USD|GBP)",
+        @"IMPORTE\s*(.+?)ISIN:\s*([A-Z]{2}[A-Z0-9]{10})(\d+[,]\d{1,6}|\d+)\s*(?:t[ií]t\.?|Stk\.?|uds?\.?)?\s*([\d.]+[,]\d+)\s+(EUR|USD|GBP)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     // Fallback de fecha genérica
