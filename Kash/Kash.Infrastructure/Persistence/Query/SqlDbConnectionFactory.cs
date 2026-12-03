@@ -11,9 +11,16 @@ public class SqlDbConnectionFactory : IDbConnectionFactory
 
     public SqlDbConnectionFactory(IConfiguration configuration)
     {
-        var baseConnectionString = configuration.GetConnectionString("DefaultConnection")
-                            ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
+        _connectionString = Construir(configuration.GetConnectionString("DefaultConnection")
+                            ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found."));
+    }
 
+    /// <summary>
+    /// Cadena con los ajustes de pool. EF (AddInfrastructure) usa esta misma: si la cadena difiere,
+    /// MySqlConnector abre un pool distinto para cada una.
+    /// </summary>
+    public static string Construir(string baseConnectionString)
+    {
         // OPTIMIZACIÓN: Configurar pool de conexiones MySQL para mejor rendimiento
         var builder = new MySqlConnectionStringBuilder(baseConnectionString)
         {
@@ -37,7 +44,7 @@ public class SqlDbConnectionFactory : IDbConnectionFactory
             UseCompression = false        // Desactivado por defecto (CPU vs Network tradeoff)
         };
 
-        _connectionString = builder.ConnectionString;
+        return builder.ConnectionString;
     }
 
     public IDbConnection CreateConnection()

@@ -5,7 +5,7 @@ using Kash.Shared.Domain.ValueObjects.Ids;
 namespace Kash.Application.Features.Ingresos.Commands;
 
 /// <summary>
-/// Comando para crear un ingreso con soporte de auto-creaci�n de entidades relacionadas.
+/// Comando para crear un ingreso con soporte de auto-creación de entidades relacionadas.
 /// Si se proporciona un nombre y el ID no existe, se crearla entidad automticamente.
 /// </summary>
 public sealed record CreateIngresoCommand : AbsCreateCommand<Ingreso, IngresoId>
@@ -23,9 +23,9 @@ public sealed record CreateIngresoCommand : AbsCreateCommand<Ingreso, IngresoId>
     public required Guid FormaPagoId { get; init; }
     public required Guid UsuarioId { get; init; }
 
-    // ?? Nombres opcionales para auto-creaci�n
+    // ?? Nombres opcionales para auto-creación
     /// <summary>
-    /// Nombre de la categor�a. Si CategoriaId no existe y se proporciona este valor,
+    /// Nombre de la categoría. Si CategoriaId no existe y se proporciona este valor,
     /// se crearautomticamente la categora.
     /// </summary>
     public string? CategoriaNombre { get; init; }

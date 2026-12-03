@@ -1,4 +1,4 @@
-using Kash.Domain;
+ï»¿using Kash.Domain;
 using Kash.Domain.Traspasos.Eventos;
 using SergioIzq.Domain.Kernel.Interfaces.Repositories;
 using Kash.Shared.Domain.ValueObjects.Ids;
@@ -34,7 +34,7 @@ public sealed class TraspasoCreadoEventHandler : INotificationHandler<TraspasoCr
             if (cuentaOrigen == null)
             {
                 _logger.LogWarning(
-                   "No se encontró la cuenta origen {CuentaOrigenId} para traspaso {TraspasoId}",
+                   "No se encontrÃ³ la cuenta origen {CuentaOrigenId} para traspaso {TraspasoId}",
               notification.CuentaOrigenId,
              notification.TraspasoId);
                 return;
@@ -46,7 +46,7 @@ public sealed class TraspasoCreadoEventHandler : INotificationHandler<TraspasoCr
             if (cuentaDestino == null)
             {
                 _logger.LogWarning(
-                       "No se encontró la cuenta destino {CuentaDestinoId} para traspaso {TraspasoId}",
+                       "No se encontrÃ³ la cuenta destino {CuentaDestinoId} para traspaso {TraspasoId}",
                     notification.CuentaDestinoId,
                     notification.TraspasoId);
                 return;

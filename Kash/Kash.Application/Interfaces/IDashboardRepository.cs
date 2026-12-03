@@ -28,6 +28,12 @@ public interface IDashboardRepository
     Task<IReadOnlyList<ProgramadoActivoFila>> GetProgramadosActivosAsync(Guid usuarioId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Para la previsión de saldo: lo gastado por cuenta (sin inversiones) en los <paramref name="mesesAnteriores"/>
+    /// meses completos anteriores a <paramref name="inicioMes"/>.
+    /// </summary>
+    Task<IReadOnlyList<GastoCuentaFila>> GetGastoPorCuentaAsync(Guid usuarioId, DateTime inicioMes, int mesesAnteriores, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Por categoría: gastado del mes natural de <paramref name="hoy"/>, gastado este mes hasta hoy y lo gastado en
     /// los mismos días (1..día de hoy) de los <paramref name="mesesAnteriores"/> meses anteriores.
     /// </summary>
@@ -66,6 +72,8 @@ public sealed class ProgramadoCuentaFila
     /// <summary>Solo ingresos de cuentas remuneradas: % anual sobre el saldo.</summary>
     public decimal? InteresAnual { get; init; }
     public string Concepto { get; init; } = string.Empty;
+    /// <summary>Solo gastos: categoría del concepto (las inversiones no cuentan como gasto variable).</summary>
+    public string CategoriaNombre { get; init; } = string.Empty;
 }
 
 public sealed class GastoConceptoFila
@@ -85,6 +93,14 @@ public sealed class ProgramadoActivoFila
     public decimal Importe { get; init; }
     public string Concepto { get; init; } = string.Empty;
     public string CategoriaNombre { get; init; } = string.Empty;
+}
+
+public sealed class GastoCuentaFila
+{
+    public Guid CuentaId { get; init; }
+    public decimal Total { get; init; }
+    /// <summary>Fecha del primer gasto del periodo (para no dividir entre meses en los que aún no se usaba la app).</summary>
+    public DateTime Primera { get; init; }
 }
 
 public sealed class GastoCategoriaMesesFila

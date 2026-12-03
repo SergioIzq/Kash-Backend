@@ -1,4 +1,4 @@
-using Kash.Domain;
+ï»¿using Kash.Domain;
 using Kash.Shared.Domain.ValueObjects;
 using Kash.Shared.Domain.ValueObjects.Ids;
 using Microsoft.EntityFrameworkCore;
@@ -13,7 +13,7 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
         {
             builder.ToTable("traspasos");
 
-            // Borrado lógico: los eliminados no salen en ninguna consulta EF (restaurar/purgar usan IgnoreQueryFilters).
+            // Borrado lÃ³gico: los eliminados no salen en ninguna consulta EF (restaurar/purgar usan IgnoreQueryFilters).
             builder.Property(e => e.DeletedAt).HasColumnName("deleted_at");
             builder.HasQueryFilter(e => e.DeletedAt == null);
             builder.HasKey(e => e.Id);
@@ -91,7 +91,7 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
                 .HasForeignKey(e => e.UsuarioId)   // <--- CAMBIO
                 .OnDelete(DeleteBehavior.Cascade);
 
-            // Índices críticos para rendimiento
+            // Ãndices crÃ­ticos para rendimiento
             builder.HasIndex(e => new { e.UsuarioId, e.Fecha })
                 .HasDatabaseName("idx_Traspasos_usuario_fecha");
         }

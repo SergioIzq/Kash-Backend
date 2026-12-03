@@ -15,6 +15,7 @@ namespace Kash.Infrastructure.Persistence.Query;
 /// </summary>
 public sealed class DashboardRepository : ApplicationInterface.IDashboardRepository
 {
+    private static readonly CultureInfo Es = CultureInfo.GetCultureInfo("es-ES");
     private readonly IDbConnectionFactory _dbConnectionFactory;
 
     public DashboardRepository(IDbConnectionFactory dbConnectionFactory)
@@ -31,7 +32,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
         CancellationToken cancellationToken = default)
     {
         // Calcular fechas y días
-        var hoy = DateTime.UtcNow.Date;
+        var hoy = DateTime.Today; // hora local del servidor = Europe/Madrid (TZ en el Dockerfile)
         var primerDiaMesActual = fechaInicio ?? new DateTime(hoy.Year, hoy.Month, 1);
         var ultimoDiaMesActual = fechaFin ?? new DateTime(hoy.Year, hoy.Month, DateTime.DaysInMonth(hoy.Year, hoy.Month));
         var primerDiaMesAnterior = primerDiaMesActual.AddMonths(-1);
@@ -79,7 +80,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             INNER JOIN categorias cat ON con.id_categoria = cat.id
             WHERE i.deleted_at IS NULL AND i.id_usuario = @UsuarioId 
             AND i.fecha >= @FechaInicioActual 
-            AND i.fecha <= @FechaFinActual
+            AND i.fecha < @FechaFinActual
             {filtroCuenta}
             {filtroCategoria};
 
@@ -91,7 +92,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             INNER JOIN categorias cat ON con.id_categoria = cat.id
             WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId 
             AND g.fecha >= @FechaInicioActual 
-            AND g.fecha <= @FechaFinActual
+            AND g.fecha < @FechaFinActual
             {filtroCuenta}
             {filtroCategoria};
 
@@ -103,7 +104,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             INNER JOIN categorias cat ON con.id_categoria = cat.id
             WHERE i.deleted_at IS NULL AND i.id_usuario = @UsuarioId 
             AND i.fecha >= @FechaInicioAnterior 
-            AND i.fecha <= @FechaFinAnterior
+            AND i.fecha < @FechaFinAnterior
             {filtroCuenta}
             {filtroCategoria};
 
@@ -115,77 +116,42 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             INNER JOIN categorias cat ON con.id_categoria = cat.id
             WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId 
             AND g.fecha >= @FechaInicioAnterior 
-            AND g.fecha <= @FechaFinAnterior
+            AND g.fecha < @FechaFinAnterior
             {filtroCuenta}
             {filtroCategoria};";
 
-        // OPTIMIZACIÓN 2: Ejecutar queries paralelas usando Task.WhenAll
-        // FIX: Cada query usa su propia conexión para evitar "Connection must be Open"
+        // Consultas en paralelo, cada una con su conexión (una conexión no admite dos comandos a la vez).
+        // El token cancela las consultas si el cliente se va antes de que terminen.
         var parametros = new
         {
             UsuarioId = usuarioId,
             CuentaId = cuentaId,
             CategoriaId = categoriaId,
             FechaInicioActual = primerDiaMesActual,
-            FechaFinActual = ultimoDiaMesActual,
+            FechaFinActual = ultimoDiaMesActual.Date.AddDays(1), // exclusivo: `fecha` lleva hora
             FechaInicioAnterior = primerDiaMesAnterior,
-            FechaFinAnterior = ultimoDiaMesAnterior
+            FechaFinAnterior = ultimoDiaMesAnterior.Date.AddDays(1)
         };
 
-        // Ejecutar queries en paralelo - cada una con su propia conexión
-        var taskMetricasPrincipales = Task.Run(async () =>
+        async Task<T> ConConexion<T>(Func<System.Data.IDbConnection, Task<T>> consulta)
         {
             using var conn = _dbConnectionFactory.CreateConnection();
-            return await ExecutarMultipleQueriesAsync(conn, sqlMetricasPrincipales, parametros);
-        });
+            return await consulta(conn);
+        }
 
-        var taskCuentas = Task.Run(async () =>
-        {
-            using var conn = _dbConnectionFactory.CreateConnection();
-            return await ObtenerCuentasAsync(conn, usuarioId, cuentaId);
-        });
+        var taskMetricasPrincipales = ConConexion(conn => ExecutarMultipleQueriesAsync(conn, sqlMetricasPrincipales, parametros, cancellationToken));
+        var taskCuentas = ConConexion(conn => ObtenerCuentasAsync(conn, usuarioId, cuentaId, cancellationToken));
+        var taskTopCategorias = ConConexion(conn => ObtenerTopCategoriasAsync(conn, usuarioId, primerDiaMesActual, ultimoDiaMesActual.Date.AddDays(1), cuentaId, categoriaId, filtroCuenta, filtroCategoria, cancellationToken));
+        var taskUltimosMovimientos = ConConexion(conn => ObtenerUltimosMovimientosAsync(conn, usuarioId, cuentaId, categoriaId, filtroCuenta, filtroCategoria, cancellationToken));
+        var taskHistorico = ConConexion(conn => ObtenerHistoricoUltimos6MesesAsync(conn, usuarioId, cuentaId, categoriaId, filtroCuenta, filtroCategoria, cancellationToken));
 
-        var taskTopCategorias = Task.Run(async () =>
-        {
-            using var conn = _dbConnectionFactory.CreateConnection();
-            return await ObtenerTopCategoriasAsync(conn, usuarioId, primerDiaMesActual, ultimoDiaMesActual, cuentaId, categoriaId, filtroCuenta, filtroCategoria);
-        });
+        await Task.WhenAll(taskMetricasPrincipales, taskCuentas, taskTopCategorias, taskUltimosMovimientos, taskHistorico);
 
-        var taskUltimosMovimientos = Task.Run(async () =>
-        {
-            using var conn = _dbConnectionFactory.CreateConnection();
-            return await ObtenerUltimosMovimientosAsync(conn, usuarioId, cuentaId, categoriaId, filtroCuenta, filtroCategoria);
-        });
-
-        var taskHistorico = Task.Run(async () =>
-        {
-            using var conn = _dbConnectionFactory.CreateConnection();
-            return await ObtenerHistoricoUltimos6MesesAsync(conn, usuarioId, cuentaId, categoriaId, filtroCuenta, filtroCategoria);
-        });
-
-        var taskPresupuesto = Task.Run(async () =>
-        {
-            using var conn = _dbConnectionFactory.CreateConnection();
-            return await ObtenerPresupuestoAnualAsync(conn, usuarioId, cuentaId, categoriaId, filtroCuenta, filtroCategoria);
-        });
-
-        // Esperar todas las tareas en paralelo
-        await Task.WhenAll(
-            taskMetricasPrincipales,
-            taskCuentas,
-            taskTopCategorias,
-            taskUltimosMovimientos,
-            taskHistorico,
-            taskPresupuesto
-        );
-
-        // Obtener resultados
         var metricasPrincipales = await taskMetricasPrincipales;
         var cuentas = await taskCuentas;
         var topCategoriasRaw = await taskTopCategorias;
         var ultimosMovimientos = await taskUltimosMovimientos;
         var historicoUltimos6Meses = await taskHistorico;
-        var presupuestoAnual = await taskPresupuesto;
 
         // Extraer métricas del resultset
         var balanceTotal = metricasPrincipales[0];
@@ -246,7 +212,6 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             DiasTranscurridosMes = diasTranscurridos,
             DiasRestantesMes = diasRestantes,
             HistoricoUltimos6Meses = historicoUltimos6Meses,
-            PresupuestoAnual = presupuestoAnual,
             Alertas = alertas
         };
     }
@@ -272,6 +237,23 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             WHERE ip.id_usuario = @UsuarioId AND ip.activo = 1";
         var filas = await connection.QueryAsync<ApplicationInterface.ProgramadoActivoFila>(
             new CommandDefinition(sql, new { UsuarioId = usuarioId }, cancellationToken: cancellationToken));
+        return filas.ToList();
+    }
+
+    public async Task<IReadOnlyList<ApplicationInterface.GastoCuentaFila>> GetGastoPorCuentaAsync(Guid usuarioId, DateTime inicioMes, int mesesAnteriores, CancellationToken cancellationToken = default)
+    {
+        using var connection = _dbConnectionFactory.CreateConnection();
+        const string sql = @"
+            SELECT g.id_cuenta AS CuentaId, SUM(g.importe) AS Total, MIN(g.fecha) AS Primera
+            FROM gastos g
+            LEFT JOIN conceptos con ON g.id_concepto = con.id
+            LEFT JOIN categorias cat ON con.id_categoria = cat.id
+            WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId
+              AND g.fecha >= @Desde AND g.fecha < @InicioMes
+              AND COALESCE(cat.nombre, '') NOT LIKE 'inversi%'
+            GROUP BY g.id_cuenta";
+        var filas = await connection.QueryAsync<ApplicationInterface.GastoCuentaFila>(new CommandDefinition(sql,
+            new { UsuarioId = usuarioId, InicioMes = inicioMes, Desde = inicioMes.AddMonths(-mesesAnteriores) }, cancellationToken: cancellationToken));
         return filas.ToList();
     }
 
@@ -339,19 +321,21 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
         const string sql = @"
             SELECT 'gasto' AS Tipo, gp.id_cuenta AS CuentaId, NULL AS CuentaDestinoId, gp.fecha_ejecucion AS FechaEjecucion,
                    gp.frecuencia AS Frecuencia, gp.importe AS Importe, NULL AS InteresAnual,
-                   COALESCE(NULLIF(con.nombre, ''), NULLIF(gp.descripcion, ''), 'Gasto programado') AS Concepto
+                   COALESCE(NULLIF(con.nombre, ''), NULLIF(gp.descripcion, ''), 'Gasto programado') AS Concepto,
+                   COALESCE(cat.nombre, '') AS CategoriaNombre
             FROM gastos_programados gp
             LEFT JOIN conceptos con ON gp.id_concepto = con.id
+            LEFT JOIN categorias cat ON con.id_categoria = cat.id
             WHERE gp.id_usuario = @UsuarioId AND gp.activo = 1
             UNION ALL
             SELECT 'ingreso', ip.id_cuenta, NULL, ip.fecha_ejecucion, ip.frecuencia, ip.importe, ip.interes_anual,
-                   COALESCE(NULLIF(con.nombre, ''), NULLIF(ip.descripcion, ''), 'Ingreso programado')
+                   COALESCE(NULLIF(con.nombre, ''), NULLIF(ip.descripcion, ''), 'Ingreso programado'), ''
             FROM ingresos_programados ip
             LEFT JOIN conceptos con ON ip.id_concepto = con.id
             WHERE ip.id_usuario = @UsuarioId AND ip.activo = 1
             UNION ALL
             SELECT 'traspaso', tp.id_cuenta_origen, tp.id_cuenta_destino, tp.fecha_ejecucion, tp.frecuencia, tp.importe, NULL,
-                   COALESCE(NULLIF(tp.descripcion, ''), 'Traspaso programado')
+                   COALESCE(NULLIF(tp.descripcion, ''), 'Traspaso programado'), ''
             FROM traspasos_programados tp
             WHERE tp.id_usuario = @UsuarioId AND tp.activo = 1";
         var filas = await connection.QueryAsync<ApplicationInterface.ProgramadoCuentaFila>(
@@ -383,9 +367,10 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
     private async Task<decimal[]> ExecutarMultipleQueriesAsync(
         System.Data.IDbConnection connection,
         string sql,
-        object parametros)
+        object parametros,
+        CancellationToken cancellationToken)
     {
-        using var multi = await connection.QueryMultipleAsync(sql, parametros);
+        using var multi = await connection.QueryMultipleAsync(new CommandDefinition(sql, parametros, cancellationToken: cancellationToken));
 
         var balanceTotal = await multi.ReadFirstAsync<decimal>();
         var ingresosMesActual = await multi.ReadFirstAsync<decimal>();
@@ -402,7 +387,8 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
     private async Task<List<CuentaResumenDto>> ObtenerCuentasAsync(
         System.Data.IDbConnection connection,
         Guid usuarioId,
-        Guid? cuentaId)
+        Guid? cuentaId,
+        CancellationToken cancellationToken)
     {
         var sql = $@"
             SELECT 
@@ -414,7 +400,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             {(cuentaId.HasValue ? "AND id = @CuentaId" : "")}
             ORDER BY saldo DESC";
 
-        var cuentas = await connection.QueryAsync<CuentaResumenDto>(sql, new { UsuarioId = usuarioId, CuentaId = cuentaId });
+        var cuentas = await connection.QueryAsync<CuentaResumenDto>(new CommandDefinition(sql, new { UsuarioId = usuarioId, CuentaId = cuentaId }, cancellationToken: cancellationToken));
         return cuentas.ToList();
     }
 
@@ -429,7 +415,8 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
         Guid? cuentaId,
         Guid? categoriaId,
         string filtroCuenta,
-        string filtroCategoria)
+        string filtroCategoria,
+        CancellationToken cancellationToken)
     {
         var sql = $@"
             SELECT 
@@ -444,16 +431,17 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             INNER JOIN cuentas cta ON g.id_cuenta = cta.id
             WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId 
             AND g.fecha >= @FechaInicio 
-            AND g.fecha <= @FechaFin
+            AND g.fecha < @FechaFin
             {filtroCuenta}
             {filtroCategoria}
             GROUP BY cat.id, cat.nombre
             ORDER BY TotalGastado DESC
             LIMIT 5";
 
-        var categorias = await connection.QueryAsync<CategoriaGastoDto>(
+        var categorias = await connection.QueryAsync<CategoriaGastoDto>(new CommandDefinition(
             sql,
-            new { UsuarioId = usuarioId, FechaInicio = fechaInicio, FechaFin = fechaFin, CuentaId = cuentaId, CategoriaId = categoriaId });
+            new { UsuarioId = usuarioId, FechaInicio = fechaInicio, FechaFin = fechaFin, CuentaId = cuentaId, CategoriaId = categoriaId },
+            cancellationToken: cancellationToken));
 
         return categorias.ToList();
     }
@@ -467,7 +455,8 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
         Guid? cuentaId,
         Guid? categoriaId,
         string filtroCuenta,
-        string filtroCategoria)
+        string filtroCategoria,
+        CancellationToken cancellationToken)
     {
         // Query UNION optimizada para obtener ingresos y gastos en una sola consulta
         var sql = $@"
@@ -513,9 +502,10 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             ORDER BY Fecha DESC
             LIMIT 10";
 
-        var movimientos = await connection.QueryAsync<MovimientoResumenDto>(
+        var movimientos = await connection.QueryAsync<MovimientoResumenDto>(new CommandDefinition(
             sql,
-            new { UsuarioId = usuarioId, CuentaId = cuentaId, CategoriaId = categoriaId });
+            new { UsuarioId = usuarioId, CuentaId = cuentaId, CategoriaId = categoriaId },
+            cancellationToken: cancellationToken));
 
         return movimientos.ToList();
     }
@@ -529,9 +519,10 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
         Guid? cuentaId,
         Guid? categoriaId,
         string filtroCuenta,
-        string filtroCategoria)
+        string filtroCategoria,
+        CancellationToken cancellationToken)
     {
-        var fechaActual = DateTime.UtcNow;
+        var fechaActual = DateTime.Now;
         var fecha6MesesAtras = fechaActual.AddMonths(-5); // -5 porque incluye el mes actual
         var primerDiaRango = new DateTime(fecha6MesesAtras.Year, fecha6MesesAtras.Month, 1);
 
@@ -579,9 +570,10 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             GROUP BY Anio, Mes
             ORDER BY Anio, Mes";
 
-        var resultados = await connection.QueryAsync<dynamic>(
+        var resultados = await connection.QueryAsync<dynamic>(new CommandDefinition(
             sql,
-            new { UsuarioId = usuarioId, FechaInicio = primerDiaRango, CuentaId = cuentaId, CategoriaId = categoriaId });
+            new { UsuarioId = usuarioId, FechaInicio = primerDiaRango, CuentaId = cuentaId, CategoriaId = categoriaId },
+            cancellationToken: cancellationToken));
 
         var historico = new List<HistoricoMensualDto>();
         var resultadosDict = resultados.ToDictionary(r => (Year: (int)r.Anio, Month: (int)r.Mes));
@@ -598,7 +590,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
                 {
                     Anio = mes.Year,
                     Mes = mes.Month,
-                    MesNombre = new CultureInfo("es-ES").DateTimeFormat.GetMonthName(mes.Month),
+                    MesNombre = Es.DateTimeFormat.GetMonthName(mes.Month),
                     TotalIngresos = (decimal)data.TotalIngresos,
                     TotalGastos = (decimal)data.TotalGastos,
                     Balance = (decimal)data.TotalIngresos - (decimal)data.TotalGastos
@@ -610,7 +602,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
                 {
                     Anio = mes.Year,
                     Mes = mes.Month,
-                    MesNombre = new CultureInfo("es-ES").DateTimeFormat.GetMonthName(mes.Month),
+                    MesNombre = Es.DateTimeFormat.GetMonthName(mes.Month),
                     TotalIngresos = 0,
                     TotalGastos = 0,
                     Balance = 0
@@ -640,7 +632,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             {
                 Tipo = "warning",
                 Titulo = "Proyección de gastos alta",
-                Mensaje = $"A este ritmo, tus gastos superarán tus ingresos en {Math.Abs(proyeccionGastosFinMes - ingresosMesActual):C2}",
+                Mensaje = string.Create(Es, $"A este ritmo, tus gastos superarán tus ingresos en {Math.Abs(proyeccionGastosFinMes - ingresosMesActual):C2}"),
                 Icono = "⚠️"
             });
         }
@@ -651,7 +643,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             {
                 Tipo = "danger",
                 Titulo = "Gastos aumentaron significativamente",
-                Mensaje = $"Tus gastos han aumentado un {porcentajeCambioGastos:F1}% respecto al mes anterior",
+                Mensaje = string.Create(Es, $"Tus gastos han aumentado un {porcentajeCambioGastos:F1}% respecto al mes anterior"),
                 Icono = "🔴"
             });
         }
@@ -662,7 +654,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             {
                 Tipo = "danger",
                 Titulo = "Balance negativo este mes",
-                Mensaje = $"Estás gastando más de lo que ingresas: {Math.Abs(ingresosMesActual - gastosMesActual):C2} en negativo",
+                Mensaje = string.Create(Es, $"Estás gastando más de lo que ingresas: {Math.Abs(ingresosMesActual - gastosMesActual):C2} en negativo"),
                 Icono = "❌"
             });
         }
@@ -686,7 +678,7 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             {
                 Tipo = "success",
                 Titulo = "¡Excelente! Estás ahorrando",
-                Mensaje = $"Has ahorrado {ahorro:C2} este mes ({porcentajeAhorro:F1}% de tus ingresos)",
+                Mensaje = string.Create(Es, $"Has ahorrado {ahorro:C2} este mes ({porcentajeAhorro:F1}% de tus ingresos)"),
                 Icono = "✅"
             });
         }
@@ -703,49 +695,5 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
         }
 
         return alertas;
-    }
-
-    /// <summary>
-    /// ? NUEVO: Calcula el gasto promedio mensual por año.
-    /// </summary>
-    private async Task<List<PresupuestoAnualDto>> ObtenerPresupuestoAnualAsync(
-        System.Data.IDbConnection connection,
-        Guid usuarioId,
-        Guid? cuentaId,
-        Guid? categoriaId,
-        string filtroCuenta,
-        string filtroCategoria)
-    {
-        // SQL Explicado:
-        // 1. Agrupamos por Año.
-        // 2. Sumamos todos los gastos del año.
-        // 3. Contamos cuántos meses distintos tuvieron movimientos (para no dividir por 12 si el año actual lleva solo 3 meses).
-        // 4. Dividimos el Total entre los Meses con datos para sacar el promedio "para sobrevivir".
-
-        var sql = $@"
-        SELECT 
-            YEAR(g.fecha) as Anio,
-            COALESCE(SUM(g.importe), 0) as GastoTotalAnual,
-            COUNT(DISTINCT MONTH(g.fecha)) as MesesRegistrados,
-            CASE 
-                WHEN COUNT(DISTINCT MONTH(g.fecha)) > 0 
-                THEN COALESCE(SUM(g.importe), 0) / COUNT(DISTINCT MONTH(g.fecha))
-                ELSE 0 
-            END as PromedioMensualNecesario
-        FROM gastos g
-        INNER JOIN cuentas cta ON g.id_cuenta = cta.id
-        INNER JOIN conceptos con ON g.id_concepto = con.id
-        INNER JOIN categorias cat ON con.id_categoria = cat.id
-        WHERE g.deleted_at IS NULL AND g.id_usuario = @UsuarioId
-        {filtroCuenta}
-        {filtroCategoria}
-        GROUP BY YEAR(g.fecha)
-        ORDER BY Anio DESC";
-
-        var presupuesto = await connection.QueryAsync<PresupuestoAnualDto>(
-            sql,
-            new { UsuarioId = usuarioId, CuentaId = cuentaId, CategoriaId = categoriaId });
-
-        return presupuesto.ToList();
     }
 }

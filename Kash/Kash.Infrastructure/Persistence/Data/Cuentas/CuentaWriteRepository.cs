@@ -19,6 +19,17 @@ namespace Kash.Infrastructure.Persistence.Data.Cuentas
             _readRepository = readRepository;
         }
 
+        /// <summary>
+        /// Con tracking de verdad: el constructor base deja el contexto en NoTracking y FindAsync entonces devuelve la
+        /// cuenta suelta; el Update posterior la adjunta con original = actual y el token de concurrencia del saldo
+        /// no protegería nada. AsTracking además reutiliza la instancia si ya está en el contexto.
+        /// </summary>
+        public override async Task<Cuenta?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+        {
+            var cuentaId = CuentaId.CreateFromDatabase(id);
+            return await _context.Set<Cuenta>().AsTracking().FirstOrDefaultAsync(c => c.Id == cuentaId, cancellationToken);
+        }
+
         public async Task<Result<Cuenta>> FindOrCreateAsync(Cuenta entity, CancellationToken cancellationToken = default)
         {
             var nombreBuscado = entity.Nombre.Value;

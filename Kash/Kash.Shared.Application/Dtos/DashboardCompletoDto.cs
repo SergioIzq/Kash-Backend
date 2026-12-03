@@ -26,6 +26,29 @@ public sealed record DashboardCompletoDto
 
     /// <summary>Gastos del mes hasta hoy agrupados por categoría y etiquetas.</summary>
     public List<GastoCategoriaEtiquetasDto> GastosCategoria { get; init; } = new();
+
+    /// <summary>Saldo previsto de cada cuenta en los próximos 30 días (ver PrevisionSaldo).</summary>
+    public List<PrevisionCuentaDto> Prevision { get; init; } = new();
+}
+
+public sealed record PrevisionCuentaDto
+{
+    public Guid CuentaId { get; init; }
+    public string Nombre { get; init; } = string.Empty;
+    public decimal SaldoActual { get; init; }
+    /// <summary>Saldo previsto dentro de 30 días.</summary>
+    public decimal SaldoPrevisto { get; init; }
+    /// <summary>Punto más bajo en esos 30 días y cuándo.</summary>
+    public decimal SaldoMinimo { get; init; }
+    public DateTime FechaMinimo { get; init; }
+    /// <summary>Primer día en que el saldo previsto queda en negativo; null si no llega a pasar.</summary>
+    public DateTime? FechaNegativo { get; init; }
+    /// <summary>Programados que entran (ingresos y traspasos recibidos) en los 30 días.</summary>
+    public decimal Entradas { get; init; }
+    /// <summary>Programados que salen (gastos y traspasos enviados) en los 30 días.</summary>
+    public decimal Salidas { get; init; }
+    /// <summary>Gasto no programado estimado en los 30 días (media de los últimos meses).</summary>
+    public decimal GastoVariable { get; init; }
 }
 
 public sealed record MovimientoProgramadoDto

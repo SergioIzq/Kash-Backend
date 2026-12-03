@@ -1,4 +1,4 @@
-using Kash.Domain;
+ï»¿using Kash.Domain;
 using SergioIzq.Application.Kernel.Messaging;
 using Kash.Shared.Domain.Abstractions.Errors;
 using SergioIzq.Domain.Kernel.Abstractions.Results;
@@ -32,14 +32,14 @@ public sealed class ConfirmEmailCommandHandler : ICommandHandler<ConfirmEmailCom
             return Result.Failure<ConfirmEmailResponse>(AuthErrors.InvalidConfirmationToken);
         }
 
-        // 2. Confirmar el usuario (lógica de dominio)
+        // 2. Confirmar el usuario (lÃ³gica de dominio)
         usuario.Confirmar(request.Token);
 
         // 3. Actualizar en el repositorio
         _usuarioWriteRepository.Update(usuario);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return Result.Success(new ConfirmEmailResponse("Correo confirmado correctamente. Ya puedes iniciar sesión."));
+        return Result.Success(new ConfirmEmailResponse("Correo confirmado correctamente. Ya puedes iniciar sesiÃ³n."));
     }
 }
 

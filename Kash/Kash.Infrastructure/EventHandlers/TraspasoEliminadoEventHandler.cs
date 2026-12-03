@@ -1,4 +1,4 @@
-using Kash.Domain;
+ï»¿using Kash.Domain;
 using Kash.Domain.Traspasos.Eventos;
 using SergioIzq.Domain.Kernel.Interfaces.Repositories;
 using Kash.Shared.Domain.ValueObjects.Ids;
@@ -35,7 +35,7 @@ public sealed class TraspasoEliminadoEventHandler : INotificationHandler<Traspas
             if (cuentaOrigen == null)
             {
                 _logger.LogWarning(
-               "No se encontró la cuenta origen {CuentaOrigenId} para revertir traspaso eliminado {TraspasoId}",
+               "No se encontrÃ³ la cuenta origen {CuentaOrigenId} para revertir traspaso eliminado {TraspasoId}",
                 notification.CuentaOrigenId,
                  notification.TraspasoId);
             }
@@ -52,7 +52,7 @@ public sealed class TraspasoEliminadoEventHandler : INotificationHandler<Traspas
             if (cuentaDestino == null)
             {
                 _logger.LogWarning(
-                   "No se encontró la cuenta destino {CuentaDestinoId} para revertir traspaso eliminado {TraspasoId}",
+                   "No se encontrÃ³ la cuenta destino {CuentaDestinoId} para revertir traspaso eliminado {TraspasoId}",
                  notification.CuentaDestinoId,
                    notification.TraspasoId);
             }
@@ -65,7 +65,7 @@ public sealed class TraspasoEliminadoEventHandler : INotificationHandler<Traspas
             // 3. Guardar cambios
 
             _logger.LogInformation(
-            "Saldo revertido por eliminación de traspaso {TraspasoId}: " +
+            "Saldo revertido por eliminaciÃ³n de traspaso {TraspasoId}: " +
        "Cuenta origen {CuentaOrigen} +{Importe} ? Cuenta destino {CuentaDestino} -{Importe}",
              notification.TraspasoId,
          notification.CuentaOrigenId,
@@ -83,7 +83,7 @@ public sealed class TraspasoEliminadoEventHandler : INotificationHandler<Traspas
         catch (Exception ex)
         {
             _logger.LogError(ex,
-                "Error al revertir saldos por eliminación de traspaso {TraspasoId}",
+                "Error al revertir saldos por eliminaciÃ³n de traspaso {TraspasoId}",
              notification.TraspasoId);
             throw;
         }

@@ -1,10 +1,10 @@
-using Kash.Domain;
+锘縰sing Kash.Domain;
 
 namespace Kash.Shared.Application.Interfaces;
 
 /// <summary>
 /// Interfaz para el generador de tokens JWT.
-/// Encapsula la l骻ica de generaci髇 de tokens de autenticaci髇.
+/// Encapsula la l贸gica de generaci贸n de tokens de autenticaci贸n.
 /// </summary>
 public interface IJwtTokenGenerator
 {
@@ -12,6 +12,6 @@ public interface IJwtTokenGenerator
     /// Genera un token JWT para un usuario autenticado.
     /// </summary>
     /// <param name="usuario">El usuario para el cual generar el token.</param>
-    /// <returns>Una tupla con el token y la fecha de expiraci髇.</returns>
+    /// <returns>Una tupla con el token y la fecha de expiraci贸n.</returns>
     (string Token, DateTime ExpiresAt) GenerateToken(Usuario usuario);
 }

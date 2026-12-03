@@ -14,6 +14,7 @@ using SergioIzq.Domain.Kernel.Abstractions.Results; // Para Result
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Kash.Api.Controllers;
 
@@ -21,6 +22,10 @@ namespace Kash.Api.Controllers;
 [Route("api/auth")]
 public class AuthController : AbsController // Heredamos de AbsController
 {
+    // Por IP (ver Program.cs): frena fuerza bruta de contraseñas y el envío masivo de correos.
+    public const string PoliticaLogin = "auth-login";
+    public const string PoliticaCorreo = "auth-correo";
+
     private readonly IWebHostEnvironment _environment;
 
     // Pasamos el Sender al padre
@@ -34,6 +39,7 @@ public class AuthController : AbsController // Heredamos de AbsController
     /// Registra un nuevo usuario en el sistema.
     /// </summary>
     [HttpPost("register")]
+    [EnableRateLimiting(AuthController.PoliticaCorreo)]
     [AllowAnonymous]
     public async Task<IActionResult> Register([FromBody] RegisterCommand command)
     {
@@ -47,6 +53,7 @@ public class AuthController : AbsController // Heredamos de AbsController
     /// Inicia sesión y devuelve un token JWT.
     /// </summary>
     [HttpPost("login")]
+    [EnableRateLimiting(AuthController.PoliticaLogin)]
     [AllowAnonymous]
     public async Task<IActionResult> Login(
         [FromBody] LoginCommand command,
@@ -120,6 +127,7 @@ public class AuthController : AbsController // Heredamos de AbsController
     }
 
     [HttpPost("resend-confirmation")]
+    [EnableRateLimiting(AuthController.PoliticaCorreo)]
     [AllowAnonymous] // Usualmente se permite reenviar sin estar logueado si olvidaste confirmar
     public async Task<IActionResult> ResendConfirmation([FromBody] ResendConfirmationEmailCommand request)
     {
@@ -192,6 +200,7 @@ public class AuthController : AbsController // Heredamos de AbsController
     /// Solicita recuperación de contraseña.
     /// </summary>
     [HttpPost("forgot-password")]
+    [EnableRateLimiting(AuthController.PoliticaCorreo)]
     [AllowAnonymous]
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordCommand command)
     {
@@ -207,6 +216,7 @@ public class AuthController : AbsController // Heredamos de AbsController
     /// Restablece la contraseña.
     /// </summary>
     [HttpPost("reset-password")]
+    [EnableRateLimiting(AuthController.PoliticaCorreo)]
     [AllowAnonymous]
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordCommand command)
     {

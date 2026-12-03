@@ -1,4 +1,4 @@
-using Kash.Domain;
+ï»¿using Kash.Domain;
 using Kash.Domain.Ingresos.Eventos;
 using SergioIzq.Domain.Kernel.Interfaces.Repositories;
 using Kash.Shared.Domain.ValueObjects.Ids;
@@ -9,7 +9,7 @@ namespace Kash.Infrastructure.EventHandlers;
 
 /// <summary>
 /// Handler que revierte el efecto en el saldo de la cuenta cuando se elimina un ingreso.
-/// El ingreso se había sumado, ahora lo restamos (retiramos).
+/// El ingreso se habÃ­a sumado, ahora lo restamos (retiramos).
 /// </summary>
 public sealed class IngresoEliminadoEventHandler : INotificationHandler<IngresoEliminadoEvent>
 {
@@ -34,20 +34,20 @@ public sealed class IngresoEliminadoEventHandler : INotificationHandler<IngresoE
             if (cuenta == null)
             {
                 _logger.LogWarning(
-                      "No se encontró la cuenta {CuentaId} para revertir ingreso eliminado {IngresoId}",
+                      "No se encontrÃ³ la cuenta {CuentaId} para revertir ingreso eliminado {IngresoId}",
                    notification.CuentaId,
                  notification.IngresoId);
                 return;
             }
 
-            // 2. Retirar el importe (revertir el depósito que se hizo al crear el ingreso)
+            // 2. Retirar el importe (revertir el depÃ³sito que se hizo al crear el ingreso)
             cuenta.Retirar(notification.Importe);
 
             // 3. Marcar como modificado y guardar
             _cuentaRepository.Update(cuenta);
 
             _logger.LogInformation(
-  "Saldo revertido: Cuenta {CuentaId} - {Importe} por eliminación de ingreso {IngresoId}",
+  "Saldo revertido: Cuenta {CuentaId} - {Importe} por eliminaciÃ³n de ingreso {IngresoId}",
       notification.CuentaId,
      notification.Importe.Valor,
   notification.IngresoId);
@@ -62,7 +62,7 @@ public sealed class IngresoEliminadoEventHandler : INotificationHandler<IngresoE
         catch (Exception ex)
         {
             _logger.LogError(ex,
-              "Error al revertir saldo de cuenta {CuentaId} por eliminación de ingreso {IngresoId}",
+              "Error al revertir saldo de cuenta {CuentaId} por eliminaciÃ³n de ingreso {IngresoId}",
             notification.CuentaId,
           notification.IngresoId);
             throw;

@@ -70,4 +70,10 @@ public interface IAvisosPushService
 
     /// <summary>El día 1 por la mañana: aviso de que el resumen del mes anterior está listo.</summary>
     Task EnviarResumenMensualAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Un programado agotó los reintentos de Hangfire y el movimiento no se registró: se avisa a su dueño.
+    /// <paramref name="recurringJobId"/> es el id del job recurrente (si no es de un programado, no hace nada).
+    /// </summary>
+    Task AvisarProgramadoFallidoAsync(string recurringJobId, CancellationToken ct = default);
 }

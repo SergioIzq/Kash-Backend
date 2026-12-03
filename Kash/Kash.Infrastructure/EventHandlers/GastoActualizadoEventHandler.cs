@@ -38,7 +38,7 @@ public sealed class GastoActualizadoEventHandler : INotificationHandler<GastoAct
             // CASO 1: Cambila cuenta (movimiento entre cuentas)
             if (!notification.CuentaIdAnterior.Equals(notification.CuentaIdNueva))
             {
-                // 1.1 Revertir en cuenta anterior (depositar lo que se hab�a retirado)
+                // 1.1 Revertir en cuenta anterior (depositar lo que se había retirado)
                 var cuentaAnterior = await _cuentaRepository.GetByIdAsync(notification.CuentaIdAnterior.Value, cancellationToken);
                 if (cuentaAnterior != null)
                 {
@@ -70,7 +70,7 @@ public sealed class GastoActualizadoEventHandler : INotificationHandler<GastoAct
 
 
             _logger.LogInformation(
-                   "Saldo actualizado por modificaci�n de gasto {GastoId}: Cuenta anterior {CuentaAnterior} ({ImporteAnterior}) -> Cuenta nueva {CuentaNueva} ({ImporteNuevo})",
+                   "Saldo actualizado por modificación de gasto {GastoId}: Cuenta anterior {CuentaAnterior} ({ImporteAnterior}) -> Cuenta nueva {CuentaNueva} ({ImporteNuevo})",
          notification.GastoId,
                     notification.CuentaIdAnterior,
             notification.ImporteAnterior.Valor,
@@ -87,7 +87,7 @@ public sealed class GastoActualizadoEventHandler : INotificationHandler<GastoAct
         catch (Exception ex)
         {
             _logger.LogError(ex,
-     "Error al actualizar saldo por modificaci�n de gasto {GastoId}",
+     "Error al actualizar saldo por modificación de gasto {GastoId}",
               notification.GastoId);
             throw;
         }

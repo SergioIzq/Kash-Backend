@@ -33,7 +33,7 @@ public sealed class IngresoExportRepository : ApplicationInterface.IIngresoExpor
         {
             where.Add("i.fecha BETWEEN @FechaInicio AND @FechaFin");
             parametros.Add("FechaInicio", filtro.FechaInicio.Value);
-            parametros.Add("FechaFin", filtro.FechaFin.Value);
+            parametros.Add("FechaFin", filtro.FechaFin.Value.Date.AddDays(1).AddTicks(-1)); // fin incluido entero: `fecha` lleva hora
         }
 
         if (filtro.ConceptoIds is { Length: > 0 })

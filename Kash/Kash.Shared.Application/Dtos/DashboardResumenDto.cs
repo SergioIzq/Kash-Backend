@@ -1,4 +1,4 @@
-namespace Kash.Shared.Application.Dtos;
+ï»¿namespace Kash.Shared.Application.Dtos;
 
 /// <summary>
 /// DTO con el resumen financiero del dashboard del usuario.
@@ -11,12 +11,12 @@ public sealed record DashboardResumenDto
     public decimal BalanceTotal { get; init; }
 
     /// <summary>
-    /// Total de ingresos en el período actual (mes actual).
+    /// Total de ingresos en el perÃ­odo actual (mes actual).
     /// </summary>
     public decimal IngresosMesActual { get; init; }
 
     /// <summary>
-    /// Total de gastos en el período actual (mes actual).
+    /// Total de gastos en el perÃ­odo actual (mes actual).
     /// </summary>
     public decimal GastosMesActual { get; init; }
 
@@ -26,7 +26,7 @@ public sealed record DashboardResumenDto
     public decimal BalanceMesActual { get; init; }
 
     /// <summary>
-    /// Número total de cuentas activas del usuario.
+    /// NÃºmero total de cuentas activas del usuario.
     /// </summary>
     public int TotalCuentas { get; init; }
 
@@ -36,12 +36,12 @@ public sealed record DashboardResumenDto
     public List<CuentaResumenDto> Cuentas { get; init; } = new();
 
     /// <summary>
-    /// Top 5 categorías con más gastos en el mes actual.
+    /// Top 5 categorÃ­as con mÃ¡s gastos en el mes actual.
     /// </summary>
     public List<CategoriaGastoDto> TopCategoriasGastos { get; init; } = new();
 
     /// <summary>
-    /// Últimos movimientos (combinación de ingresos y gastos).
+    /// Ãšltimos movimientos (combinaciÃ³n de ingresos y gastos).
     /// </summary>
     public List<MovimientoResumenDto> UltimosMovimientos { get; init; } = new();
 
@@ -50,7 +50,7 @@ public sealed record DashboardResumenDto
     /// </summary>
     public ComparativaMensualDto ComparativaMesAnterior { get; init; } = new();
 
-    // ? NUEVAS MÉTRICAS
+    // ? NUEVAS MÃ‰TRICAS
 
     /// <summary>
     /// Gasto promedio diario del mes actual.
@@ -58,29 +58,24 @@ public sealed record DashboardResumenDto
     public decimal GastoPromedioDiario { get; init; }
 
     /// <summary>
-    /// Proyección de gastos al final del mes basada en el promedio diario.
+    /// ProyecciÃ³n de gastos al final del mes basada en el promedio diario.
     /// </summary>
     public decimal ProyeccionGastosFinMes { get; init; }
 
     /// <summary>
-    /// Días transcurridos del mes actual.
+    /// DÃ­as transcurridos del mes actual.
     /// </summary>
     public int DiasTranscurridosMes { get; init; }
 
     /// <summary>
-    /// Días restantes del mes actual.
+    /// DÃ­as restantes del mes actual.
     /// </summary>
     public int DiasRestantesMes { get; init; }
 
     /// <summary>
-    /// Histórico de los últimos 6 meses (ingresos y gastos).
+    /// HistÃ³rico de los Ãºltimos 6 meses (ingresos y gastos).
     /// </summary>
     public List<HistoricoMensualDto> HistoricoUltimos6Meses { get; init; } = new();
-
-    /// <summary>
-    /// Presupuesto necesario calculado por cada año registrado.
-    /// </summary>
-    public List<PresupuestoAnualDto> PresupuestoAnual { get; init; } = new();
 
     /// <summary>
     /// Alertas y notificaciones para el usuario.
@@ -99,7 +94,7 @@ public sealed record CuentaResumenDto
 }
 
 /// <summary>
-/// Resumen de gastos por categoría.
+/// Resumen de gastos por categorÃ­a.
 /// </summary>
 public sealed record CategoriaGastoDto
 {
@@ -140,7 +135,7 @@ public sealed record ComparativaMensualDto
 // ? NUEVOS DTOs
 
 /// <summary>
-/// Datos históricos de un mes específico.
+/// Datos histÃ³ricos de un mes especÃ­fico.
 /// </summary>
 public sealed record HistoricoMensualDto
 {
@@ -153,7 +148,7 @@ public sealed record HistoricoMensualDto
 }
 
 /// <summary>
-/// Alerta o notificación para el usuario.
+/// Alerta o notificaciÃ³n para el usuario.
 /// </summary>
 public sealed record AlertaDto
 {
@@ -163,30 +158,3 @@ public sealed record AlertaDto
     public string? Icono { get; init; }
 }
 
-/// <summary>
-/// Proyección de presupuesto necesario basado en gastos históricos anuales.
-/// </summary>
-public sealed record PresupuestoAnualDto
-{
-    /// <summary>
-    /// Año del registro histórico.
-    /// </summary>
-    public int Anio { get; init; }
-
-    /// <summary>
-    /// Total gastado acumulado durante todo el año.
-    /// </summary>
-    public decimal GastoTotalAnual { get; init; }
-
-    /// <summary>
-    /// Cantidad de meses que tuvieron actividad registrada ese año.
-    /// (Útil para calcular promedios reales en años incompletos, como el actual).
-    /// </summary>
-    public int MesesRegistrados { get; init; }
-
-    /// <summary>
-    /// El "Costo de Vida" mensual promedio calculado para ese año.
-    /// Fórmula: GastoTotalAnual / MesesRegistrados.
-    /// </summary>
-    public decimal PromedioMensualNecesario { get; init; }
-}

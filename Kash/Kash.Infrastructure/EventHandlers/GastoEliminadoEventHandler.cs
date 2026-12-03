@@ -1,4 +1,4 @@
-using Kash.Domain;
+ï»¿using Kash.Domain;
 using Kash.Domain.Gastos.Eventos;
 using SergioIzq.Domain.Kernel.Interfaces.Repositories;
 using Kash.Shared.Domain.ValueObjects.Ids;
@@ -9,7 +9,7 @@ namespace Kash.Infrastructure.EventHandlers;
 
 /// <summary>
 /// Handler que revierte el efecto en el saldo de la cuenta cuando se elimina un gasto.
-/// El gasto se había restado, ahora lo devolvemos (depositamos).
+/// El gasto se habÃ­a restado, ahora lo devolvemos (depositamos).
 /// </summary>
 public sealed class GastoEliminadoEventHandler : INotificationHandler<GastoEliminadoEvent>
 {
@@ -34,7 +34,7 @@ public sealed class GastoEliminadoEventHandler : INotificationHandler<GastoElimi
             if (cuenta == null)
             {
                 _logger.LogWarning(
-                  "No se encontró la cuenta {CuentaId} para revertir gasto eliminado {GastoId}",
+                  "No se encontrÃ³ la cuenta {CuentaId} para revertir gasto eliminado {GastoId}",
            notification.CuentaId,
               notification.GastoId);
                 return;
@@ -47,7 +47,7 @@ public sealed class GastoEliminadoEventHandler : INotificationHandler<GastoElimi
             _cuentaRepository.Update(cuenta);
 
             _logger.LogInformation(
-     "Saldo revertido: Cuenta {CuentaId} + {Importe} por eliminación de gasto {GastoId}",
+     "Saldo revertido: Cuenta {CuentaId} + {Importe} por eliminaciÃ³n de gasto {GastoId}",
  notification.CuentaId,
        notification.Importe.Valor,
     notification.GastoId);
@@ -55,7 +55,7 @@ public sealed class GastoEliminadoEventHandler : INotificationHandler<GastoElimi
         catch (Exception ex)
         {
             _logger.LogError(ex,
-       "Error al revertir saldo de cuenta {CuentaId} por eliminación de gasto {GastoId}",
+       "Error al revertir saldo de cuenta {CuentaId} por eliminaciÃ³n de gasto {GastoId}",
                notification.CuentaId,
         notification.GastoId);
             throw;

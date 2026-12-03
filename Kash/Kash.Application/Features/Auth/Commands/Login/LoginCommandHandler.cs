@@ -36,11 +36,11 @@ public sealed class LoginCommandHandler : ICommandHandler<LoginCommand, LoginRes
 
         if (usuario is null)
         {
-            // SEGURIDAD: Decimos "Credenciales inv�lidas" para no revelar que el email no existe.
+            // SEGURIDAD: Decimos "Credenciales inválidas" para no revelar que el email no existe.
             return Result.Failure<LoginResponse>(AuthErrors.InvalidCredentials);
         }
 
-        // 4. Verificar contrase�a
+        // 4. Verificar contraseña
         var isPasswordValid = _passwordHasher.VerifyPassword(request.Contrasena, usuario.ContrasenaHash.Value);
 
         if (!isPasswordValid)

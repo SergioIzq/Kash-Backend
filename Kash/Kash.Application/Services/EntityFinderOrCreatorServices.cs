@@ -9,7 +9,7 @@ using Kash.Shared.Domain.ValueObjects.Ids;
 namespace Kash.Application.Services;
 
 /// <summary>
-/// Servicio para buscar o crear Categor�as.
+/// Servicio para buscar o crear Categorías.
 /// </summary>
 public class CategoriaFinderOrCreatorService : ICategoriaFinderOrCreatorService
 {
@@ -31,7 +31,7 @@ public class CategoriaFinderOrCreatorService : ICategoriaFinderOrCreatorService
         Dictionary<string, object>? additionalData = null,
         CancellationToken cancellationToken = default)
     {
-        // 1. Buscar por ID si se proporcion�
+        // 1. Buscar por ID si se proporcionó
         if (id.HasValue)
         {
             var existing = await _readRepository.GetReadModelByIdAsync(id.Value, cancellationToken);
@@ -41,7 +41,7 @@ public class CategoriaFinderOrCreatorService : ICategoriaFinderOrCreatorService
             }
         }
 
-        // 2. Buscar por nombre (case-insensitive) si se proporcion�
+        // 2. Buscar por nombre (case-insensitive) si se proporcionó
         if (!string.IsNullOrWhiteSpace(nombre))
         {
             var categorias = await _readRepository.SearchForAutocompleteAsync(
@@ -58,10 +58,10 @@ public class CategoriaFinderOrCreatorService : ICategoriaFinderOrCreatorService
                 return matchExacto.Id;
             }
 
-            // 3. Crear nueva categor�a
+            // 3. Crear nueva categoría
             var nombreVO = Nombre.Create(nombre).Value;
             var usuarioIdVO = UsuarioId.Create(usuarioId).Value;
-            var descripcionVO = new Descripcion(""); // Descripci�n vac�a por defecto
+            var descripcionVO = new Descripcion(""); // Descripción vacía por defecto
             var nuevaCategoria = Categoria.Create(nombreVO, usuarioIdVO, descripcionVO);
             _writeRepository.Add(nuevaCategoria);
 
@@ -69,7 +69,7 @@ public class CategoriaFinderOrCreatorService : ICategoriaFinderOrCreatorService
         }
 
         // Si no se proporcionni ID ni nombre, lanzar error (Categoria es obligatoria para Concepto)
-        throw new ArgumentException("Se requiere ID o Nombre para buscar o crear una Categor�a.");
+        throw new ArgumentException("Se requiere ID o Nombre para buscar o crear una Categoría.");
     }
 }
 
@@ -104,7 +104,7 @@ public class ConceptoFinderOrCreatorService : IConceptoFinderOrCreatorService
 
         var categoriaId = CategoriaId.Create((Guid)categoriaIdObj).Value;
 
-        // 2. Buscar por ID si se proporcion�
+        // 2. Buscar por ID si se proporcionó
         if (id.HasValue)
         {
             var existing = await _readRepository.GetReadModelByIdAsync(id.Value, cancellationToken);
@@ -114,7 +114,7 @@ public class ConceptoFinderOrCreatorService : IConceptoFinderOrCreatorService
             }
         }
 
-        // 3. Buscar por nombre (case-insensitive) si se proporcion�
+        // 3. Buscar por nombre (case-insensitive) si se proporcionó
         if (!string.IsNullOrWhiteSpace(nombre))
         {
             var conceptos = await _readRepository.SearchForAutocompleteAsync(
@@ -168,7 +168,7 @@ public class FormaPagoFinderOrCreatorService : IFormaPagoFinderOrCreatorService
         Dictionary<string, object>? additionalData = null,
         CancellationToken cancellationToken = default)
     {
-        // 1. Buscar por ID si se proporcion�
+        // 1. Buscar por ID si se proporcionó
         if (id.HasValue)
         {
             var existing = await _readRepository.GetReadModelByIdAsync(id.Value, cancellationToken);
@@ -178,7 +178,7 @@ public class FormaPagoFinderOrCreatorService : IFormaPagoFinderOrCreatorService
             }
         }
 
-        // 2. Buscar por nombre (case-insensitive) si se proporcion�
+        // 2. Buscar por nombre (case-insensitive) si se proporcionó
         if (!string.IsNullOrWhiteSpace(nombre))
         {
             // Crear la entidad temporal para buscar o crear
@@ -186,7 +186,7 @@ public class FormaPagoFinderOrCreatorService : IFormaPagoFinderOrCreatorService
             var usuarioIdVO = UsuarioId.Create(usuarioId).Value;
             var nuevaFormaPago = FormaPago.Create(nombreVO, usuarioIdVO);
 
-            // Usar el m�todo FindOrCreateAsync que reutiliza si existe
+            // Usar el método FindOrCreateAsync que reutiliza si existe
             var result = await _writeRepository.FindOrCreateAsync(nuevaFormaPago, cancellationToken);
 
             if (result.IsSuccess)
@@ -223,7 +223,7 @@ public class CuentaFinderOrCreatorService : ICuentaFinderOrCreatorService
         Dictionary<string, object>? additionalData = null,
         CancellationToken cancellationToken = default)
     {
-        // 1. Buscar por ID si se proporcion�
+        // 1. Buscar por ID si se proporcionó
         if (id.HasValue)
         {
             var existing = await _readRepository.GetReadModelByIdAsync(id.Value, cancellationToken);
@@ -233,7 +233,7 @@ public class CuentaFinderOrCreatorService : ICuentaFinderOrCreatorService
             }
         }
 
-        // 2. Buscar por nombre (case-insensitive) si se proporcion�
+        // 2. Buscar por nombre (case-insensitive) si se proporcionó
         if (!string.IsNullOrWhiteSpace(nombre))
         {
             // Crear la entidad temporal para buscar o crear
@@ -242,7 +242,7 @@ public class CuentaFinderOrCreatorService : ICuentaFinderOrCreatorService
             var cantidadVO = Cantidad.Create(0).Value;
             var nuevaCuenta = Cuenta.Create(nombreVO, cantidadVO, usuarioIdVO);
 
-            // Usar el m�todo FindOrCreateAsync que reutiliza si existe
+            // Usar el método FindOrCreateAsync que reutiliza si existe
             var result = await _writeRepository.FindOrCreateAsync(nuevaCuenta, cancellationToken);
 
             if (result.IsSuccess)
@@ -279,7 +279,7 @@ public class ClienteFinderOrCreatorService : IClienteFinderOrCreatorService
         Dictionary<string, object>? additionalData = null,
         CancellationToken cancellationToken = default)
     {
-        // 1. Buscar por ID si se proporcion�
+        // 1. Buscar por ID si se proporcionó
         if (id.HasValue)
         {
             var existing = await _readRepository.GetReadModelByIdAsync(id.Value, cancellationToken);
@@ -289,7 +289,7 @@ public class ClienteFinderOrCreatorService : IClienteFinderOrCreatorService
             }
         }
 
-        // 2. Buscar por nombre (case-insensitive) si se proporcion�
+        // 2. Buscar por nombre (case-insensitive) si se proporcionó
         if (!string.IsNullOrWhiteSpace(nombre))
         {
             var clientes = await _readRepository.SearchForAutocompleteAsync(
@@ -343,7 +343,7 @@ public class ProveedorFinderOrCreatorService : IProveedorFinderOrCreatorService
         Dictionary<string, object>? additionalData = null,
         CancellationToken cancellationToken = default)
     {
-        // 1. Buscar por ID si se proporcion�
+        // 1. Buscar por ID si se proporcionó
         if (id.HasValue)
         {
             var existing = await _readRepository.GetReadModelByIdAsync(id.Value, cancellationToken);
@@ -353,7 +353,7 @@ public class ProveedorFinderOrCreatorService : IProveedorFinderOrCreatorService
             }
         }
 
-        // 2. Buscar por nombre (case-insensitive) si se proporcion�
+        // 2. Buscar por nombre (case-insensitive) si se proporcionó
         if (!string.IsNullOrWhiteSpace(nombre))
         {
             var clientes = await _readRepository.SearchForAutocompleteAsync(
@@ -407,7 +407,7 @@ public class PersonaFinderOrCreatorService : IPersonaFinderOrCreatorService
         Dictionary<string, object>? additionalData = null,
         CancellationToken cancellationToken = default)
     {
-        // 1. Buscar por ID si se proporcion�
+        // 1. Buscar por ID si se proporcionó
         if (id.HasValue)
         {
             var existing = await _readRepository.GetReadModelByIdAsync(id.Value, cancellationToken);
@@ -417,7 +417,7 @@ public class PersonaFinderOrCreatorService : IPersonaFinderOrCreatorService
             }
         }
 
-        // 2. Buscar por nombre (case-insensitive) si se proporcion�
+        // 2. Buscar por nombre (case-insensitive) si se proporcionó
         if (!string.IsNullOrWhiteSpace(nombre))
         {
             var personas = await _readRepository.SearchForAutocompleteAsync(

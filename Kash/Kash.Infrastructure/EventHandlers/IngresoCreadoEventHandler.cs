@@ -1,4 +1,4 @@
-using Kash.Domain;
+﻿using Kash.Domain;
 using Kash.Domain.Ingresos.Eventos;
 using SergioIzq.Domain.Kernel.Interfaces.Repositories;
 using Kash.Shared.Domain.ValueObjects.Ids;
@@ -34,7 +34,7 @@ public sealed class IngresoCreadoEventHandler : INotificationHandler<IngresoCrea
             if (cuenta == null)
             {
                 _logger.LogWarning(
-            "No se encontr� la cuenta {CuentaId} para actualizar saldo por ingreso {IngresoId}",
+            "No se encontró la cuenta {CuentaId} para actualizar saldo por ingreso {IngresoId}",
                 notification.CuentaId,
            notification.IngresoId);
                 return;

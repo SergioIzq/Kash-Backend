@@ -6,14 +6,14 @@
 public static class CookieExtensions
 {
     /// <summary>
-    /// Establece una cookie de autenticaci�n (AccessToken) con configuraci�n segura.
+    /// Establece una cookie de autenticación (AccessToken) con configuración segura.
     /// </summary>
     public static void SetAuthCookie(this HttpResponse response, string token, DateTime expiration, bool isDevelopment)
     {
         var cookieOptions = new CookieOptions
         {
             HttpOnly = true, // No accesible desde JavaScript (XSS protection)
-            Secure = !isDevelopment, // Solo HTTPS en producci�n
+            Secure = !isDevelopment, // Solo HTTPS en producción
             SameSite = isDevelopment ? SameSiteMode.Lax : SameSiteMode.Strict,
             Expires = expiration,
             Path = "/",
@@ -24,7 +24,7 @@ public static class CookieExtensions
     }
 
     /// <summary>
-    /// Establece una cookie de refresh token con configuraci�n ultra segura.
+    /// Establece una cookie de refresh token con configuración ultra segura.
     /// </summary>
     public static void SetRefreshTokenCookie(this HttpResponse response, string refreshToken, DateTime expiration, bool isDevelopment)
     {
@@ -42,7 +42,7 @@ public static class CookieExtensions
     }
 
     /// <summary>
-    /// Elimina las cookies de autenticaci�n (logout).
+    /// Elimina las cookies de autenticación (logout).
     /// </summary>
     public static void ClearAuthCookies(this HttpResponse response)
     {
@@ -80,7 +80,7 @@ public static class CookieExtensions
     }
 
     /// <summary>
-    /// Establece una cookie gen�rica con configuraci�n personalizable.
+    /// Establece una cookie genérica con configuración personalizable.
     /// </summary>
     public static void SetCookie(
         this HttpResponse response,
@@ -117,7 +117,7 @@ public static class CookieExtensions
     }
 
     /// <summary>
-    /// Elimina una cookie espec�fica.
+    /// Elimina una cookie específica.
     /// </summary>
     public static void DeleteCookie(this HttpResponse response, string key)
     {

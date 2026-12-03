@@ -126,12 +126,12 @@ public sealed class AvisosPushService : IAvisosPushService
         if (deManana.Count == 0) return;
 
         const string sql = @"
-            SELECT gp.id AS Id, gp.id_usuario AS UsuarioId, COALESCE(con.nombre, '') AS Concepto, 1 AS EsGasto
+            SELECT gp.hangfire_job_id AS JobId, gp.id_usuario AS UsuarioId, COALESCE(con.nombre, '') AS Concepto, 1 AS EsGasto
             FROM gastos_programados gp
             LEFT JOIN conceptos con ON con.id = gp.id_concepto
             WHERE gp.activo = 1 AND gp.id_usuario IN (SELECT DISTINCT id_usuario FROM push_suscripciones)
             UNION ALL
-            SELECT ip.id, ip.id_usuario, COALESCE(con.nombre, ''), 0
+            SELECT ip.hangfire_job_id, ip.id_usuario, COALESCE(con.nombre, ''), 0
             FROM ingresos_programados ip
             LEFT JOIN conceptos con ON con.id = ip.id_concepto
             WHERE ip.activo = 1 AND ip.id_usuario IN (SELECT DISTINCT id_usuario FROM push_suscripciones)";
@@ -140,7 +140,7 @@ public sealed class AvisosPushService : IAvisosPushService
         using (var conexion = _conexiones.CreateConnection())
         {
             programados = (await conexion.QueryAsync<FilaProgramado>(new CommandDefinition(sql, cancellationToken: ct)))
-                .Where(p => deManana.Contains(p.Id))
+                .Where(p => Guid.TryParse(p.JobId, out var job) && deManana.Contains(job))
                 .ToList();
         }
 
@@ -233,6 +233,42 @@ public sealed class AvisosPushService : IAvisosPushService
         catch (DbUpdateException) { _db.ChangeTracker.Clear(); }
     }
 
+    // ------------------------------------------------------------------------------------------- Programado fallido
+
+    public async Task AvisarProgramadoFallidoAsync(string recurringJobId, CancellationToken ct = default)
+    {
+        // Gastos/ingresos: job = hangfire_job_id; traspasos: job = id.
+        const string sql = @"
+            SELECT gp.id_usuario AS UsuarioId, COALESCE(con.nombre, '') AS Concepto, 'gasto' AS Tipo
+            FROM gastos_programados gp LEFT JOIN conceptos con ON con.id = gp.id_concepto
+            WHERE gp.hangfire_job_id = @JobId
+            UNION ALL
+            SELECT ip.id_usuario, COALESCE(con.nombre, ''), 'ingreso'
+            FROM ingresos_programados ip LEFT JOIN conceptos con ON con.id = ip.id_concepto
+            WHERE ip.hangfire_job_id = @JobId
+            UNION ALL
+            SELECT tp.id_usuario, COALESCE(tp.descripcion, ''), 'traspaso'
+            FROM traspasos_programados tp
+            WHERE tp.id = @Id";
+
+        FilaFallido? fila;
+        using (var conexion = _conexiones.CreateConnection())
+        {
+            var id = Guid.TryParse(recurringJobId, out var g) ? g : Guid.Empty;
+            fila = await conexion.QueryFirstOrDefaultAsync<FilaFallido>(new CommandDefinition(sql, new { JobId = recurringJobId, Id = id }, cancellationToken: ct));
+        }
+        if (fila is null) return;
+
+        _logger.LogWarning("Programado {Tipo} {JobId} agotó los reintentos; se avisa al usuario {UsuarioId}", fila.Tipo, recurringJobId, fila.UsuarioId);
+        if (_push.ClavePublica is null) return;
+
+        var nombre = string.IsNullOrWhiteSpace(fila.Concepto) ? $"un {fila.Tipo} programado" : fila.Concepto;
+        var url = fila.Tipo switch { "gasto" => "/gastos-programados", "ingreso" => "/ingresos-programados", _ => "/traspasos-programados" };
+        // General: es un fallo que el usuario tiene que ver aunque tenga desactivados los recordatorios de programados.
+        await _push.EnviarAsync(fila.UsuarioId, new NotificacionPush($"No se pudo registrar {nombre}",
+            "El movimiento programado ha fallado varias veces. Revísalo y regístralo a mano si hace falta.", url, $"programado-fallido-{recurringJobId}"), ct);
+    }
+
     private static string Enumerar(IReadOnlyList<string> xs) =>
         xs.Count == 1 ? xs[0] : $"{string.Join(", ", xs.Take(xs.Count - 1))} y {xs[^1]}";
 
@@ -249,10 +285,17 @@ public sealed class AvisosPushService : IAvisosPushService
 
     private sealed class FilaProgramado
     {
-        public Guid Id { get; set; }
+        public string? JobId { get; set; }
         public Guid UsuarioId { get; set; }
         public string Concepto { get; set; } = "";
         public bool EsGasto { get; set; }
+    }
+
+    private sealed class FilaFallido
+    {
+        public Guid UsuarioId { get; set; }
+        public string Concepto { get; set; } = "";
+        public string Tipo { get; set; } = "";
     }
 
     private sealed class FilaResumen

@@ -168,6 +168,7 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnName("nombre");
 
                     b.Property<decimal>("Saldo")
+                        .IsConcurrencyToken()
                         .HasColumnType("decimal(18,2)")
                         .HasColumnName("saldo");
 
