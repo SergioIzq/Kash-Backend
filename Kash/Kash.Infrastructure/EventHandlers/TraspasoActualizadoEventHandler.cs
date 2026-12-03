@@ -1,4 +1,4 @@
-using Kash.Domain;
+锘縰sing Kash.Domain;
 using Kash.Domain.Traspasos.Eventos;
 using SergioIzq.Domain.Kernel.Interfaces.Repositories;
 using Kash.Shared.Domain.ValueObjects.Ids;
@@ -28,7 +28,7 @@ public sealed class TraspasoActualizadoEventHandler : INotificationHandler<Trasp
     {
         try
         {
-            // CASO 1: Revertir operaci髇 anterior
+            // CASO 1: Revertir operaci贸n anterior
             // 1.1 Cuenta origen anterior: devolver el importe (depositar)
             var cuentaOrigenAnterior = await _cuentaRepository.GetByIdAsync(
            notification.CuentaOrigenIdAnterior.Value, cancellationToken);
@@ -49,7 +49,7 @@ public sealed class TraspasoActualizadoEventHandler : INotificationHandler<Trasp
                 _cuentaRepository.Update(cuentaDestinoAnterior);
             }
 
-            // CASO 2: Aplicar nueva operaci髇
+            // CASO 2: Aplicar nueva operaci贸n
             // 2.1 Cuenta origen nueva: retirar el nuevo importe
             var cuentaOrigenNueva = await _cuentaRepository.GetByIdAsync(
           notification.CuentaOrigenIdNueva.Value, cancellationToken);
@@ -73,7 +73,7 @@ public sealed class TraspasoActualizadoEventHandler : INotificationHandler<Trasp
             // 3. Guardar todos los cambios
 
             _logger.LogInformation(
-                "Saldo actualizado por modificaci髇 de traspaso {TraspasoId}: " +
+                "Saldo actualizado por modificaci贸n de traspaso {TraspasoId}: " +
                   "Anterior [{CuentaOrigenAnt} -{ImporteAnt} ? {CuentaDestinoAnt} +{ImporteAnt}] " +
         "? Nuevo [{CuentaOrigenNueva} -{ImporteNuevo} ? {CuentaDestinoNueva} +{ImporteNuevo}]",
            notification.TraspasoId,
@@ -96,7 +96,7 @@ public sealed class TraspasoActualizadoEventHandler : INotificationHandler<Trasp
         catch (Exception ex)
         {
             _logger.LogError(ex,
-                "Error al actualizar saldos por modificaci髇 de traspaso {TraspasoId}",
+                "Error al actualizar saldos por modificaci贸n de traspaso {TraspasoId}",
                    notification.TraspasoId);
             throw;
         }

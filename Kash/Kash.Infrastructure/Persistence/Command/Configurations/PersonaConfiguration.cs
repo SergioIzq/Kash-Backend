@@ -1,4 +1,4 @@
-using Kash.Domain;
+ï»¿using Kash.Domain;
 using Kash.Shared.Domain.ValueObjects;
 using Kash.Shared.Domain.ValueObjects.Ids;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +18,7 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
                 value => PersonaId.CreateFromDatabase(value)
             ); ;
 
-            // ?? FIX CRÍTICO: Configurar conversiones de Value Objects
+            // ?? FIX CRÃTICO: Configurar conversiones de Value Objects
             builder.Property(e => e.Nombre)
                 .HasColumnName("nombre")
                 .HasColumnType("varchar")
@@ -43,7 +43,7 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
             builder.Property(e => e.FechaCreacion)
                 .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
 
-            // ?? OPTIMIZACIÓN: Índices
+            // ?? OPTIMIZACIÃ“N: Ãndices
             builder.HasIndex(e => new { e.UsuarioId, e.FechaCreacion })
                 .HasDatabaseName("idx_personas_usuario_fecha");
 

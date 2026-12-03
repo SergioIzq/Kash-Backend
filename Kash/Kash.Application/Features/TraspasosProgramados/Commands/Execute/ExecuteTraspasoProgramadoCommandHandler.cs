@@ -39,6 +39,7 @@ public sealed class ExecuteTraspasoProgramadoCommandHandler : ICommandHandler<Ex
 
     public async Task<Result> Handle(ExecuteTraspasoProgramadoCommand request, CancellationToken cancellationToken)
     {
+        var creado = false;
         try
         {
             if (_logger.IsEnabled(LogLevel.Information))
@@ -82,6 +83,7 @@ public sealed class ExecuteTraspasoProgramadoCommandHandler : ICommandHandler<Ex
 
             if (result.IsSuccess)
             {
+                creado = true;
                 if (_logger.IsEnabled(LogLevel.Information))
                 {
                     _logger.LogInformation("Traspaso creado exitosamente desde TraspasoProgramado {TraspasoProgramadoId}", request.TraspasoProgramadoId);
@@ -92,16 +94,22 @@ public sealed class ExecuteTraspasoProgramadoCommandHandler : ICommandHandler<Ex
             }
             else
             {
-                _logger.LogError("Error al crear Traspaso desde TraspasoProgramado {TraspasoProgramadoId}: {Error}",
-                    request.TraspasoProgramadoId, result.Error);
+                // Excepción (no Result.Failure) para que Hangfire reintente: no se creó nada, reintentar no duplica.
+                throw new InvalidOperationException($"No se pudo crear el traspaso desde el TraspasoProgramado {request.TraspasoProgramadoId}: {result.Error}");
             }
 
             return Result.Success();
         }
+        catch (Exception ex) when (creado)
+        {
+            // El traspaso ya está guardado (falló el aviso): no se relanza, reintentar lo duplicaría.
+            _logger.LogError(ex, "Traspaso creado desde TraspasoProgramado {Id}, pero falló el aviso", request.TraspasoProgramadoId);
+            return Result.Success();
+        }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error inesperado al ejecutar TraspasoProgramado {TraspasoProgramadoId}", request.TraspasoProgramadoId);
-            return Result.Failure(Error.Failure("Execute.TraspasoProgramado", "Error de Ejecución", ex.Message));
+            _logger.LogError(ex, "Error al ejecutar TraspasoProgramado {Id}; Hangfire lo reintentará", request.TraspasoProgramadoId);
+            throw;
         }
     }
 

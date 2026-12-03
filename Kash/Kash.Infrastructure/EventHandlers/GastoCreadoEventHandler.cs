@@ -1,4 +1,4 @@
-using Kash.Domain;
+﻿using Kash.Domain;
 using Kash.Domain.Gastos.Eventos;
 using SergioIzq.Domain.Kernel.Interfaces.Repositories;
 using Kash.Shared.Domain.ValueObjects.Ids;
@@ -34,7 +34,7 @@ public sealed class GastoCreadoEventHandler : INotificationHandler<GastoCreadoEv
             if (cuenta == null)
             {
                 _logger.LogWarning(
-            "No se encontr� la cuenta {CuentaId} para actualizar saldo por gasto {GastoId}",
+            "No se encontró la cuenta {CuentaId} para actualizar saldo por gasto {GastoId}",
      notification.CuentaId,
     notification.GastoId);
                 return;

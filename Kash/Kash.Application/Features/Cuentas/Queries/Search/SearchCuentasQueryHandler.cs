@@ -1,4 +1,4 @@
-using Kash.Domain;
+ï»¿using Kash.Domain;
 using SergioIzq.Application.Kernel.Messaging.Abstracts.Queries;
 using SergioIzq.Application.Kernel.Services;
 using Kash.Shared.Application.Dtos;
@@ -8,7 +8,7 @@ using Kash.Shared.Domain.ValueObjects.Ids;
 namespace Kash.Application.Features.Cuentas.Queries.Search;
 
 /// <summary>
-/// Handler para búsqueda rápida de cuentas (autocomplete).
+/// Handler para bÃºsqueda rÃ¡pida de cuentas (autocomplete).
 /// </summary>
 public sealed class SearchCuentasQueryHandler
     : SearchForAutocompleteQueryHandler<Cuenta, CuentaDto, SearchCuentasQuery, CuentaId>

@@ -150,6 +150,9 @@ public sealed class TraspasoProgramado : AbsEntity<TraspasoProgramadoId>
                 importe));
         }
 
+        // El job de Hangfire no se entera solo de la nueva fecha/frecuencia ni de que se desactive.
+        AddDomainEvent(new TraspasoProgramadoReprogramadoEvent(Id.Value, frecuencia, fechaEjecucion, activo));
+
         return Result.Success();
     }
 

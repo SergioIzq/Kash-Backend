@@ -1,11 +1,15 @@
 using Kash.Api.Authentication;
 using Kash.Api.Controllers;
+using Kash.Api.Filters;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using Kash.Application;
 using Kash.Application.Interfaces;
 using Hangfire;
+using Hangfire.Storage;
 using Kash.Infrastructure;
 using Kash.Infrastructure.Configuration;
 using Kash.Infrastructure.Persistence.Command;
@@ -112,7 +116,28 @@ try
         options.AddPolicy(TicketsController.PoliticaLectura, context => RateLimitPartition.GetFixedWindowLimiter(
             context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "anonimo",
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+        // Endpoints anónimos de auth, por IP del cliente (la real gracias a UseForwardedHeaders).
+        options.AddPolicy(AuthController.PoliticaLogin, context => RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "sin-ip",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+        options.AddPolicy(AuthController.PoliticaCorreo, context => RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "sin-ip",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15) }));
     });
+
+    // Detrás del proxy del host: la IP real llega en X-Forwarded-For. Solo se confía en el último salto.
+    // ponytail: confía en cualquier proxy (la API está en el puerto 8080 del host); si ese puerto queda
+    // expuesto a Internet, la IP se puede falsear: entonces poner KnownProxies con la IP del proxy.
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = 1;
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+
+    // page/pageSize acotados en todos los endpoints paginados.
+    builder.Services.Configure<MvcOptions>(options => options.Filters.Add<PaginacionFilter>());
 
     // --------------------------------------------------------------------------------
     // PIPELINE DE LA APP
@@ -127,6 +152,34 @@ try
         await dbContext.Database.MigrateAsync();
     }
 
+    // Gastos/ingresos programados se planificaban dos veces: con su hangfire_job_id (handler de creación) y con su id
+    // (event handler, ya borrado). El job duplicado creaba el gasto dos veces y no se quitaba al editar ni al borrar.
+    // Además, los jobs de programados creados antes de fijar TZ=Europe/Madrid quedaron en UTC (se ejecutan 1-2 h
+    // antes de lo previsto, y DateTime.Today del handler puede ser el día anterior): se reprograman en hora de Madrid.
+    // ponytail: limpieza única al arrancar (idempotente); borrar este bloque cuando ya se haya desplegado una vez.
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        using var conexion = scope.ServiceProvider.GetRequiredService<SergioIzq.Infrastructure.Kernel.Persistence.IDbConnectionFactory>().CreateConnection();
+        var programados = (await conexion.QueryAsync<(Guid Id, string? JobId)>(
+            "SELECT id, hangfire_job_id FROM gastos_programados UNION ALL SELECT id, hangfire_job_id FROM ingresos_programados")).ToList();
+        var recurrentes = app.Services.GetRequiredService<IRecurringJobManager>();
+        foreach (var (id, jobId) in programados)
+        {
+            if (!string.Equals(id.ToString(), jobId, StringComparison.OrdinalIgnoreCase)) recurrentes.RemoveIfExists(id.ToString());
+        }
+
+        // Gastos/ingresos van por hangfire_job_id; los traspasos, por su id.
+        var traspasos = await conexion.QueryAsync<Guid>("SELECT id FROM traspasos_programados");
+        var ids = programados.Where(p => p.JobId != null).Select(p => p.JobId!).Concat(traspasos.Select(t => t.ToString()));
+        var zona = Kash.Infrastructure.Services.AvisosPushService.ZonaHoraria;
+        using var hangfire = app.Services.GetRequiredService<JobStorage>().GetConnection();
+        foreach (var job in hangfire.GetRecurringJobs(ids))
+        {
+            if (job.Removed || job.Job is null || job.Cron is null || job.TimeZoneId == zona.Id) continue;
+            recurrentes.AddOrUpdate(job.Id, job.Job, job.Cron, new RecurringJobOptions { TimeZone = zona });
+        }
+    }
+
     // Purga diaria de la papelera (movimientos eliminados fuera de Kash:Papelera:VentanaRestauracion)
     app.Services.GetRequiredService<IRecurringJobManager>()
         .AddOrUpdate<IPapeleraService>("papelera-purga", s => s.PurgarAsync(CancellationToken.None), Cron.Daily());
@@ -138,16 +191,33 @@ try
 
     // Avisos push (solo a usuarios con algún dispositivo suscrito), en hora de Madrid:
     // presupuestos al 80 % / 100 % cada hora, programados de mañana a las 19:00 y resumen del mes el día 1 a las 9:00.
+    // Programado que agota los reintentos (el movimiento no se registró): aviso push a su dueño.
+    GlobalJobFilters.Filters.Add(new Kash.Infrastructure.Services.ProgramadoFallidoFilter());
+
     var horaEspana = new RecurringJobOptions { TimeZone = Kash.Infrastructure.Services.AvisosPushService.ZonaHoraria };
     var jobs = app.Services.GetRequiredService<IRecurringJobManager>();
     jobs.AddOrUpdate<IAvisosPushService>("push-presupuestos", s => s.RevisarPresupuestosAsync(CancellationToken.None), "15 * * * *", horaEspana);
     jobs.AddOrUpdate<IAvisosPushService>("push-programados-manana", s => s.AvisarProgramadosDeMananaAsync(CancellationToken.None), "0 19 * * *", horaEspana);
     jobs.AddOrUpdate<IAvisosPushService>("push-resumen-mensual", s => s.EnviarResumenMensualAsync(CancellationToken.None), "0 9 1 * *", horaEspana);
 
+    app.UseForwardedHeaders();
     app.UseSerilogRequestLogging();
 
     // Middleware de manejo de excepciones y resultados (PRIMERO)
     app.UseKernelExceptionHandling();
+
+    // Dos guardados a la vez sobre el saldo de la misma cuenta (token de concurrencia en CuentaConfiguration):
+    // el segundo se revierte entero; se responde 409 para que el cliente reintente en vez de un 500.
+    app.Use(async (context, next) =>
+    {
+        try { await next(); }
+        catch (DbUpdateConcurrencyException) when (!context.Response.HasStarted)
+        {
+            context.Response.StatusCode = StatusCodes.Status409Conflict;
+            context.Response.ContentType = "application/problem+json";
+            await context.Response.WriteAsync("""{"status":409,"title":"Conflicto","detail":"La cuenta se modificó a la vez desde otro sitio. Vuelve a intentarlo."}""");
+        }
+    });
 
     // CORS debe ir temprano
     app.UseCors(builder.Environment.IsDevelopment() ? "LocalhostPolicy" : "ProductionPolicy");

@@ -49,7 +49,9 @@ public sealed class GetDashboardCompletoQueryHandler : IQueryHandler<GetDashboar
             var categoriasTask = _dashboardRepository.GetGastosCategoriaEtiquetasAsync(u, inicioMes, hoy, cancellationToken);
             var presupuestosTask = _presupuestoRepository.GetByUsuarioAsync(u, cancellationToken);
             var objetivosTask = _objetivoRepository.GetByUsuarioAsync(u, cancellationToken);
-            await Task.WhenAll(resumenTask, programadosTask, gastosMesesTask, categoriasTask, presupuestosTask, objetivosTask);
+            var programadosCuentaTask = _dashboardRepository.GetProgramadosConCuentaAsync(u, cancellationToken);
+            var gastoCuentaTask = _dashboardRepository.GetGastoPorCuentaAsync(u, inicioMes, MesesComparacion, cancellationToken);
+            await Task.WhenAll(resumenTask, programadosTask, gastosMesesTask, categoriasTask, presupuestosTask, objetivosTask, programadosCuentaTask, gastoCuentaTask);
 
             var resumen = await resumenTask;
             if (resumen == null)
@@ -85,7 +87,8 @@ public sealed class GetDashboardCompletoQueryHandler : IQueryHandler<GetDashboar
                     .Select(g => new GastadoCategoriaDto { CategoriaId = g.CategoriaId, CategoriaNombre = g.CategoriaNombre, Gastado = g.MesCompleto })
                     .ToList(),
                 Objetivos = (await objetivosTask).Where(o => o.ImporteAhorrado < o.ImporteObjetivo).Take(MaxObjetivos).ToList(),
-                GastosCategoria = (await categoriasTask).ToList()
+                GastosCategoria = (await categoriasTask).ToList(),
+                Prevision = PrevisionSaldo.Calcular(resumen.Cuentas, await programadosCuentaTask, await gastoCuentaTask, hoy, MesesComparacion)
             });
         }
         catch (Exception ex)
@@ -123,7 +126,7 @@ public sealed class GetDashboardCompletoQueryHandler : IQueryHandler<GetDashboar
     }
 
     /// <summary>"Inversión"/"Inversiones" mueven dinero entre cuenta y cartera: no son consumo (mismo criterio que el resumen).</summary>
-    private static bool EsCategoriaInversion(string? nombre) =>
+    internal static bool EsCategoriaInversion(string? nombre) =>
         (nombre ?? string.Empty).StartsWith("inversi", StringComparison.OrdinalIgnoreCase);
 }
 

@@ -1,4 +1,4 @@
-using Kash.Domain;
+﻿using Kash.Domain;
 using SergioIzq.Domain.Kernel.Abstractions.Results;
 using Kash.Shared.Domain.ValueObjects.Ids;
 
@@ -17,7 +17,7 @@ public interface IEntityUpsertService
     /// <param name="clienteId">ID proporcionado por el frontend</param>
     /// <param name="nombre">Nombre del cliente (requerido para crear si no existe)</param>
     /// <param name="usuarioId">ID del usuario propietario</param>
-    /// <param name="cancellationToken">Token de cancelaci�n</param>
+    /// <param name="cancellationToken">Token de cancelación</param>
     /// <returns>ClienteId de la entidad encontrada o creada</returns>
     Task<Result<ClienteId>> FindOrCreateClienteAsync(
         Guid? clienteId, 

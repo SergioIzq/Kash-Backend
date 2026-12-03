@@ -38,7 +38,7 @@ public sealed class IngresoActualizadoEventHandler : INotificationHandler<Ingres
             // CASO 1: Cambila cuenta (movimiento entre cuentas)
             if (!notification.CuentaIdAnterior.Equals(notification.CuentaIdNueva))
             {
-                // 1.1 Revertir en cuenta anterior (retirar lo que se hab�a depositado)
+                // 1.1 Revertir en cuenta anterior (retirar lo que se había depositado)
                 var cuentaAnterior = await _cuentaRepository.GetByIdAsync(notification.CuentaIdAnterior.Value, cancellationToken);
                 if (cuentaAnterior != null)
                 {
@@ -70,7 +70,7 @@ public sealed class IngresoActualizadoEventHandler : INotificationHandler<Ingres
 
 
             _logger.LogInformation(
-                  "Saldo actualizado por modificaci�n de ingreso {IngresoId}: Cuenta anterior {CuentaAnterior} ({ImporteAnterior}) -> Cuenta nueva {CuentaNueva} ({ImporteNuevo})",
+                  "Saldo actualizado por modificación de ingreso {IngresoId}: Cuenta anterior {CuentaAnterior} ({ImporteAnterior}) -> Cuenta nueva {CuentaNueva} ({ImporteNuevo})",
                     notification.IngresoId,
               notification.CuentaIdAnterior,
                   notification.ImporteAnterior.Valor,
@@ -87,7 +87,7 @@ public sealed class IngresoActualizadoEventHandler : INotificationHandler<Ingres
         catch (Exception ex)
         {
             _logger.LogError(ex,
-             "Error al actualizar saldo por modificaci�n de ingreso {IngresoId}",
+             "Error al actualizar saldo por modificación de ingreso {IngresoId}",
           notification.IngresoId);
             throw;
         }

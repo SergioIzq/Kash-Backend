@@ -26,7 +26,8 @@ public sealed class TraspasoProgramadoEliminadoEventHandler : INotificationHandl
     {
         try
         {
-            var jobId = notification.HangfireJobId;
+            // El job se programa con el Id del traspaso (TraspasoProgramadoCreadoEventHandler), no con HangfireJobId.
+            var jobId = notification.TraspasoProgramadoId.Value.ToString();
 
             // Eliminar el job recurrente de Hangfire
             _recurringJobManager.RemoveIfExists(jobId);

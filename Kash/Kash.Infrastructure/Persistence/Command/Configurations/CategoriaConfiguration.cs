@@ -1,4 +1,4 @@
-using Kash.Domain;
+﻿using Kash.Domain;
 using Kash.Shared.Domain.ValueObjects;
 using Kash.Shared.Domain.ValueObjects.Ids;
 using Microsoft.EntityFrameworkCore;
@@ -53,7 +53,7 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
             builder.Property(e => e.FechaCreacion)
                 .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
 
-            // �ndices para mejorar rendimiento
+            // Índices para mejorar rendimiento
             builder.HasIndex(e => new { e.IdUsuario, e.FechaCreacion })
                 .HasDatabaseName("idx_categorias_usuario_fecha");
 

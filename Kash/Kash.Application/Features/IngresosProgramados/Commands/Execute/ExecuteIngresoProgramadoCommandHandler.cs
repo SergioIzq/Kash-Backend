@@ -47,6 +47,7 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
 
     public async Task<Result> Handle(ExecuteIngresoProgramadoCommand request, CancellationToken cancellationToken)
     {
+        var creado = false;
         try
         {
             if (_logger.IsEnabled(LogLevel.Information))
@@ -106,6 +107,7 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
 
             if (result.IsSuccess)
             {
+                creado = true;
                 if (_logger.IsEnabled(LogLevel.Information))
                 {
                     _logger.LogInformation("Ingreso creado exitosamente desde IngresoProgramado {IngresoProgramadoId}", request.hangfireId);
@@ -124,16 +126,22 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
             }
             else
             {
-                _logger.LogError("Error al crear Ingreso desde IngresoProgramado {IngresoProgramadoId}: {Error}",
-                    request.hangfireId, result.Error);
+                // Excepción (no Result.Failure) para que Hangfire reintente: no se creó nada, reintentar no duplica.
+                throw new InvalidOperationException($"No se pudo crear el ingreso desde el IngresoProgramado {request.hangfireId}: {result.Error}");
             }
 
             return Result.Success();
         }
+        catch (Exception ex) when (creado)
+        {
+            // El ingreso ya está guardado (falló el aviso): no se relanza, reintentar lo duplicaría.
+            _logger.LogError(ex, "Ingreso creado desde IngresoProgramado {Id}, pero falló el aviso", request.hangfireId);
+            return Result.Success();
+        }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error inesperado al ejecutar IngresoProgramado {IngresoProgramadoId}", request.hangfireId);
-            return Result.Failure(Error.Failure("Execute.IngresoProgramado", "Error de Ejecución", ex.Message));
+            _logger.LogError(ex, "Error al ejecutar IngresoProgramado {Id}; Hangfire lo reintentará", request.hangfireId);
+            throw;
         }
     }
 

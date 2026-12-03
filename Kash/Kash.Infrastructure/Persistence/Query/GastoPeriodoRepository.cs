@@ -30,7 +30,7 @@ public sealed class GastoPeriodoRepository : ApplicationInterface.IGastoPeriodoR
         var parametros = new DynamicParameters();
         parametros.Add("UsuarioId", usuarioId);
         parametros.Add("FechaInicio", fechaInicio);
-        parametros.Add("FechaFin", fechaFin);
+        parametros.Add("FechaFin", fechaFin.Date.AddDays(1).AddTicks(-1)); // fin incluido entero: `fecha` lleva hora
 
         var totalesSql = $@"
             SELECT COUNT(*) AS TotalCount, COALESCE(SUM(g.importe), 0) AS SumaImporte

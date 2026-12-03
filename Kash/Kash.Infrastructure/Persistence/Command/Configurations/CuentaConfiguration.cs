@@ -1,4 +1,4 @@
-using Kash.Domain;
+ï»¿using Kash.Domain;
 using Kash.Shared.Domain.ValueObjects;
 using Kash.Shared.Domain.ValueObjects.Ids;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +18,7 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
                 value => CuentaId.CreateFromDatabase(value)
             ); ;
 
-            // ?? FIX CRÍTICO: Configurar conversiones de Value Objects
+            // ?? FIX CRÃTICO: Configurar conversiones de Value Objects
             builder.Property(e => e.Nombre)
                 .HasColumnName("nombre")
                 .HasColumnType("varchar")
@@ -32,6 +32,9 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
                 .HasColumnName("saldo")
                 .HasColumnType("decimal(18,2)")
                 .IsRequired()
+                // Lectura-ajuste-guardado del saldo: sin token, dos guardados a la vez sobre la misma cuenta se pisan.
+                // Con token, el segundo falla (DbUpdateConcurrencyException) y su transaccion se revierte entera.
+                .IsConcurrencyToken()
                 .HasConversion(
                     saldo => saldo.Valor,
                     value => Cantidad.CreateFromDatabase(value));
@@ -51,7 +54,7 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
             builder.Property(e => e.FechaCreacion)
                 .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
 
-            // ?? OPTIMIZACIÓN: Índices
+            // ?? OPTIMIZACIÃ“N: Ãndices
             builder.HasIndex(e => new { e.UsuarioId, e.FechaCreacion })
                 .HasDatabaseName("idx_cuentas_usuario_fecha");
 

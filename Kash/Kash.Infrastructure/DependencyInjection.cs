@@ -24,10 +24,11 @@ namespace Kash.Infrastructure
                 this IServiceCollection services,
            IConfiguration configuration)
         {
-            var connectionString = configuration.GetConnectionString("DefaultConnection");
+            var connectionString = SqlDbConnectionFactory.Construir(configuration.GetConnectionString("DefaultConnection") ?? string.Empty); // misma cadena que Dapper = un solo pool
             var serverVersion = new MySqlServerVersion(new Version(8, 0, 43));
 
             services.AddKernelUnitOfWork(); // IUnitOfWork + DomainEventDispatcherInterceptor (Scoped)
+            services.AddScoped<Kash.Infrastructure.Persistence.CacheInvalidationInterceptor>();
 
             services.AddDbContext<KashDbContext>((sp, options) =>
   {
@@ -40,7 +41,7 @@ namespace Kash.Infrastructure
                    mySqlOptions.CommandTimeout(30);
                    mySqlOptions.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
                })
-   .AddInterceptors(interceptor); // Ahora sí funciona
+   .AddInterceptors(interceptor, sp.GetRequiredService<Kash.Infrastructure.Persistence.CacheInvalidationInterceptor>());
 
       // Configuración de ambiente
       if (Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Development")

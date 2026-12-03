@@ -34,6 +34,10 @@ WORKDIR /app
 EXPOSE 80
 EXPOSE 443
 
+# Hora local = España: DateTime.Now/Today y los jobs de Hangfire con TimeZoneInfo.Local (programados,
+# también los del kernel) van en hora de Madrid, igual que los avisos push.
+ENV TZ=Europe/Madrid
+
 # Crear directorio de logs con permisos
 RUN mkdir -p /app/logs && chmod 777 /app/logs
 

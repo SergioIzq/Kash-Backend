@@ -82,7 +82,18 @@ public static class AvisosCalculo
     /// Proyecta el saldo de cada cuenta día a día con lo programado activo (los ingresos con interés anual se
     /// calculan sobre el saldo previsto ese día) y devuelve las que bajan de cero en el horizonte.
     /// </summary>
-    public static List<SaldoNegativoDto> CuentasEnNegativo(IReadOnlyList<CuentaSaldoFila> cuentas, IReadOnlyList<ProgramadoCuentaFila> programados, int dias, DateTime hoy)
+    public static List<SaldoNegativoDto> CuentasEnNegativo(IReadOnlyList<CuentaSaldoFila> cuentas, IReadOnlyList<ProgramadoCuentaFila> programados, int dias, DateTime hoy) =>
+        Proyectar(cuentas, programados, dias, hoy)
+            .Where(p => p.FechaNegativo is not null)
+            .Select(p => new SaldoNegativoDto { CuentaId = p.CuentaId, Nombre = p.Nombre, SaldoActual = p.SaldoActual, Minimo = p.SaldoMinimo, PrimerNegativo = p.FechaNegativo!.Value })
+            .ToList();
+
+    /// <summary>
+    /// Saldo previsto de cada cuenta durante <paramref name="dias"/> días (hoy es el día 0): programados en su fecha y,
+    /// si se indica, un gasto variable diario por cuenta a partir de mañana.
+    /// </summary>
+    public static List<PrevisionCuentaDto> Proyectar(IReadOnlyList<CuentaSaldoFila> cuentas, IReadOnlyList<ProgramadoCuentaFila> programados, int dias, DateTime hoy,
+        IReadOnlyDictionary<Guid, decimal>? gastoDiario = null)
     {
         hoy = hoy.Date;
         var desde = hoy.AddSeconds(-1);
@@ -119,23 +130,43 @@ public static class AvisosCalculo
             }
         }
 
-        var resultado = new List<SaldoNegativoDto>();
+        var resultado = new List<PrevisionCuentaDto>();
         foreach (var cuenta in cuentas)
         {
+            var porDia = gastoDiario?.GetValueOrDefault(cuenta.Id) ?? 0;
             var saldo = cuenta.Saldo;
             var minimo = decimal.MaxValue;
+            var fechaMinimo = hoy;
             var primerNegativo = -1;
+            decimal entradas = 0, salidas = 0;
             for (var d = 0; d <= dias; d++)
             {
-                saldo += deltas[cuenta.Id][d];
+                var delta = deltas[cuenta.Id][d];
+                if (delta > 0) entradas += delta; else salidas -= delta;
+                saldo += delta - (d > 0 ? porDia : 0);
                 foreach (var interes in intereses.Where(x => x.CuentaId == cuenta.Id && x.Dia == d))
-                    saldo += Math.Max(0, Redondear(saldo * interes.Tasa));
+                {
+                    var importe = Math.Max(0, Redondear(saldo * interes.Tasa));
+                    saldo += importe;
+                    entradas += importe;
+                }
                 var cierre = Redondear(saldo);
-                if (cierre < minimo) minimo = cierre;
+                if (cierre < minimo) (minimo, fechaMinimo) = (cierre, hoy.AddDays(d));
                 if (primerNegativo < 0 && cierre < 0) primerNegativo = d;
             }
-            if (primerNegativo >= 0)
-                resultado.Add(new SaldoNegativoDto { CuentaId = cuenta.Id, Nombre = cuenta.Nombre, SaldoActual = cuenta.Saldo, Minimo = minimo, PrimerNegativo = hoy.AddDays(primerNegativo) });
+            resultado.Add(new PrevisionCuentaDto
+            {
+                CuentaId = cuenta.Id,
+                Nombre = cuenta.Nombre,
+                SaldoActual = cuenta.Saldo,
+                SaldoPrevisto = Redondear(saldo),
+                SaldoMinimo = minimo,
+                FechaMinimo = fechaMinimo,
+                FechaNegativo = primerNegativo >= 0 ? hoy.AddDays(primerNegativo) : null,
+                Entradas = Redondear(entradas),
+                Salidas = Redondear(salidas),
+                GastoVariable = Redondear(porDia * dias)
+            });
         }
         return resultado;
     }

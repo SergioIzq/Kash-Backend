@@ -1,5 +1,6 @@
-using Kash.Application.Features.TraspasosProgramados.Commands.Execute;
+﻿using Kash.Application.Features.TraspasosProgramados.Commands.Execute;
 using Kash.Domain.TraspasosProgramados.Eventos;
+using Kash.Shared.Domain.ValueObjects;
 using SergioIzq.Infrastructure.Kernel.Scheduling;
 using Hangfire;
 using MediatR;
@@ -8,11 +9,11 @@ using Microsoft.Extensions.Logging;
 namespace Kash.Infrastructure.EventHandlers;
 
 /// <summary>
-/// Handler de infraestructura que escucha el evento TraspasoProgramadoCreadoEvent
-/// y programa el job recurrente en Hangfire.
-/// Optimizado para minimizar allocations y mejorar throughput.
+/// Programa en Hangfire el job recurrente de un traspaso programado al crearlo, y lo reprograma (o lo quita si
+/// queda inactivo) al editarlo. El job se identifica por el Id del traspaso.
 /// </summary>
-public sealed class TraspasoProgramadoCreadoEventHandler : INotificationHandler<TraspasoProgramadoCreadoEvent>
+public sealed class TraspasoProgramadoCreadoEventHandler
+    : INotificationHandler<TraspasoProgramadoCreadoEvent>, INotificationHandler<TraspasoProgramadoReprogramadoEvent>
 {
     private readonly IRecurringJobManager _recurringJobManager;
     private readonly ILogger<TraspasoProgramadoCreadoEventHandler> _logger;
@@ -27,41 +28,37 @@ public sealed class TraspasoProgramadoCreadoEventHandler : INotificationHandler<
 
     public Task Handle(TraspasoProgramadoCreadoEvent notification, CancellationToken cancellationToken)
     {
+        Programar(notification.TraspasoProgramadoId, notification.Frecuencia, notification.FechaEjecucion);
+        return Task.CompletedTask;
+    }
+
+    public Task Handle(TraspasoProgramadoReprogramadoEvent notification, CancellationToken cancellationToken)
+    {
+        if (notification.Activo)
+            Programar(notification.TraspasoProgramadoId, notification.Frecuencia, notification.FechaEjecucion);
+        else
+            _recurringJobManager.RemoveIfExists(notification.TraspasoProgramadoId.ToString());
+        return Task.CompletedTask;
+    }
+
+    private void Programar(Guid traspasoProgramadoId, Frecuencia frecuencia, DateTime fechaEjecucion)
+    {
         try
         {
-            var cronExpression = CronExpressionConverter.ConvertirFrecuenciaACron(
-                notification.Frecuencia.Value,
-                notification.FechaEjecucion
-            );
-
-            var jobId = notification.TraspasoProgramadoId.ToString();
-
-            var jobOptions = new RecurringJobOptions
-            {
-                TimeZone = TimeZoneInfo.Local
-            };
+            var cronExpression = CronExpressionConverter.ConvertirFrecuenciaACron(frecuencia.Value, fechaEjecucion);
+            var jobId = traspasoProgramadoId.ToString();
 
             _recurringJobManager.AddOrUpdate<IMediator>(
                 jobId,
-                mediator => mediator.Send(new ExecuteTraspasoProgramadoCommand(notification.TraspasoProgramadoId), CancellationToken.None),
+                mediator => mediator.Send(new ExecuteTraspasoProgramadoCommand(traspasoProgramadoId), CancellationToken.None),
                 cronExpression,
-                jobOptions
-            );
+                new RecurringJobOptions { TimeZone = TimeZoneInfo.Local });
 
-            if (_logger.IsEnabled(LogLevel.Information))
-            {
-                _logger.LogInformation(
-                    "Job programado: {JobId} con expresi�n CRON: {CronExpression}",
-                    jobId,
-                    cronExpression);
-            }
-
-            return Task.CompletedTask;
+            _logger.LogInformation("Job programado: {JobId} con expresión CRON: {CronExpression}", jobId, cronExpression);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error al programar TraspasoProgramado {TraspasoProgramadoId}", notification.TraspasoProgramadoId);
-            return Task.CompletedTask;
+            _logger.LogError(ex, "Error al programar TraspasoProgramado {TraspasoProgramadoId}", traspasoProgramadoId);
         }
     }
 }
