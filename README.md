@@ -102,7 +102,7 @@ La herramienta carga `ConnectionStrings:DefaultConnection` desde `Kash.Api` (app
 
 `ExistingSchemaBaseline` es intencionadamente no destructiva: registra como baseline el esquema histórico ya existente. Presupone que las tablas principales de Kash ya están creadas; no es un bootstrap completo para una base de datos vacía. La migración siguiente crea las tablas de funcionalidades recientes si faltan.
 
-Los `schema.sql` de los cambios OpenSpec anteriores se conservan como referencia; no los ejecutes para actualizar bases. A partir de ahora, las migraciones son la fuente de verdad.
+Los `schema.sql` de los cambios OpenSpec anteriores se conservan como referencia en [Kash-Workspace](https://github.com/SergioIzq/Kash-Workspace) (`openspec/changes/archive/`); no los ejecutes para actualizar bases. A partir de ahora, las migraciones son la fuente de verdad.
 
 ## 🛠️ Instalación y Ejecución
 
