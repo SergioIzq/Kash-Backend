@@ -353,9 +353,23 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(100)")
                         .HasColumnName("hangfire_job_id");
 
+                    b.Property<string>("Huella")
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("huella");
+
                     b.Property<decimal>("Importe")
                         .HasColumnType("decimal(18,2)")
                         .HasColumnName("importe");
+
+                    b.Property<bool>("ImporteVariable")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false)
+                        .HasColumnName("importe_variable");
+
+                    b.Property<decimal?>("MargenImporte")
+                        .HasColumnType("decimal(5,2)")
+                        .HasColumnName("margen_importe");
 
                     b.Property<Guid?>("PersonaId")
                         .HasColumnType("binary(16)")
@@ -507,13 +521,27 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(100)")
                         .HasColumnName("hangfire_job_id");
 
+                    b.Property<string>("Huella")
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("huella");
+
                     b.Property<decimal>("Importe")
                         .HasColumnType("decimal(18,2)")
                         .HasColumnName("importe");
 
+                    b.Property<bool>("ImporteVariable")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false)
+                        .HasColumnName("importe_variable");
+
                     b.Property<decimal?>("InteresAnual")
                         .HasColumnType("decimal(5,2)")
                         .HasColumnName("interes_anual");
+
+                    b.Property<decimal?>("MargenImporte")
+                        .HasColumnType("decimal(5,2)")
+                        .HasColumnName("margen_importe");
 
                     b.Property<Guid?>("PersonaId")
                         .HasColumnType("binary(16)")
@@ -890,9 +918,23 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar")
                         .HasColumnName("hangfire_job_id");
 
+                    b.Property<string>("Huella")
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("huella");
+
                     b.Property<decimal>("Importe")
                         .HasColumnType("decimal(18,2)")
                         .HasColumnName("importe");
+
+                    b.Property<bool>("ImporteVariable")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false)
+                        .HasColumnName("importe_variable");
+
+                    b.Property<decimal?>("MargenImporte")
+                        .HasColumnType("decimal(5,2)")
+                        .HasColumnName("margen_importe");
 
                     b.Property<Guid>("UsuarioId")
                         .HasColumnType("binary(16)")
@@ -1286,6 +1328,12 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("tinyint(1)")
                         .HasColumnName("sin_auto");
 
+                    b.Property<bool>("SinEncaje")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false)
+                        .HasColumnName("sin_encaje");
+
                     b.Property<Guid>("UsuarioId")
                         .HasColumnType("binary(16)")
                         .HasColumnName("id_usuario");
@@ -1473,6 +1521,75 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("idx_objetivos_ahorro_usuario");
 
                     b.ToTable("objetivos_ahorro", (string)null);
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.ProgramadoOcurrenciaRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("BancaMovimientoId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_banca_movimiento");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)")
+                        .HasColumnName("estado");
+
+                    b.Property<DateTime>("FechaActualizacion")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha_actualizacion");
+
+                    b.Property<DateTime>("FechaPrevista")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha_prevista");
+
+                    b.Property<Guid?>("MovimientoKashId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_movimiento_kash");
+
+                    b.Property<Guid>("ProgramadoId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_programado");
+
+                    b.Property<string>("TipoProgramado")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)")
+                        .HasColumnName("tipo_programado");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.Property<DateTime>("VentanaDesde")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("ventana_desde");
+
+                    b.Property<DateTime>("VentanaHasta")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("ventana_hasta");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BancaMovimientoId")
+                        .HasDatabaseName("idx_programado_ocurrencias_banca_movimiento");
+
+                    b.HasIndex("Id")
+                        .IsUnique();
+
+                    b.HasIndex("UsuarioId", "Estado")
+                        .HasDatabaseName("idx_programado_ocurrencias_usuario_estado");
+
+                    b.HasIndex("TipoProgramado", "ProgramadoId", "FechaPrevista")
+                        .IsUnique()
+                        .HasDatabaseName("ux_programado_ocurrencias_programado_fecha");
+
+                    b.ToTable("programado_ocurrencias", (string)null);
                 });
 
             modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.PushAvisoEnviadoRecord", b =>

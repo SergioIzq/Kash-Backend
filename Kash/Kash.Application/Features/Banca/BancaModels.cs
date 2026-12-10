@@ -74,7 +74,12 @@ public sealed record MovimientoBancoPendiente(
     string? Contraparte = null,
     /// <summary>Otra cuenta tuya que menciona la descripción: probablemente un traspaso a o desde ella.</summary>
     Guid? TraspasoCuentaId = null,
-    string? TraspasoCuentaNombre = null);
+    string? TraspasoCuentaNombre = null,
+    /// <summary>Ocurrencias esperadas de programados que podrían ser este movimiento (encaje dudoso): se pregunta al usuario.</summary>
+    IReadOnlyList<ProgramadoCandidato>? ProgramadosCandidatos = null);
+
+/// <summary>Ocurrencia de un programado que podría ser un movimiento del banco («¿Es la luz?»).</summary>
+public sealed record ProgramadoCandidato(string Tipo, Guid ProgramadoId, string Nombre, DateTime FechaPrevista, decimal Importe);
 
 /// <summary>Regla que Kash propone porque ese comercio se ha clasificado siempre igual.</summary>
 public sealed record SugerenciaRegla(string Patron, string Tipo, string CategoriaNombre, string ConceptoNombre, string? ProveedorNombre, int Veces, string Ejemplo);

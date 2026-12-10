@@ -57,6 +57,8 @@ public class TraspasosProgramadosController : AbsController
             CuentaOrigenId = request.CuentaOrigenId,
             CuentaDestinoId = request.CuentaDestinoId,
             Importe = request.Importe,
+            ImporteVariable = request.ImporteVariable,
+            MargenImporte = request.MargenImporte,
             FechaEjecucion = request.FechaEjecucion,
             Frecuencia = request.Frecuencia,
             UsuarioId = usuarioId, // Seguridad: ID del token
@@ -82,6 +84,8 @@ public class TraspasosProgramadosController : AbsController
             CuentaOrigenId = request.CuentaOrigenId,
             CuentaDestinoId = request.CuentaDestinoId,
             Importe = request.Importe,
+            ImporteVariable = request.ImporteVariable,
+            MargenImporte = request.MargenImporte,
             FechaEjecucion = request.FechaEjecucion,
             Frecuencia = request.Frecuencia,
             // Nota: El UsuarioId generalmente no cambia en un update, 
@@ -109,7 +113,9 @@ public record CreateTraspasoProgramadoRequest(
     decimal Importe,
     DateTime FechaEjecucion,
     string Frecuencia,
-    string? Descripcion
+    string? Descripcion,
+    bool ImporteVariable = false,
+    decimal? MargenImporte = null
 );
 
 public record UpdateTraspasoProgramadoRequest(
@@ -119,5 +125,7 @@ public record UpdateTraspasoProgramadoRequest(
     DateTime FechaEjecucion,
     string Frecuencia,
     string HangfireJobId,
-    string? Descripcion
+    string? Descripcion,
+    bool ImporteVariable = false,
+    decimal? MargenImporte = null
 );

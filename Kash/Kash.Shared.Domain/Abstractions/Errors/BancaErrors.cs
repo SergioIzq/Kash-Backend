@@ -50,6 +50,10 @@ public static class BancaErrors
     public static Error ErrorBanco(string motivo) => new(
         "Banca.ErrorBanco", "Error del banco", motivo, ErrorType.Failure);
 
+    public static readonly Error ProgramadoNoEncaja = new(
+        "Banca.ProgramadoNoEncaja", "No encaja con el programado",
+        "Ese programado ya no espera este movimiento (puede que ya se haya cumplido). Revisa la bandeja.", ErrorType.Validation);
+
     public static readonly Error NoEncontrado = new(
         "General.NotFound", "No encontrado", "No existe o no es tuyo.", ErrorType.NotFound);
 }

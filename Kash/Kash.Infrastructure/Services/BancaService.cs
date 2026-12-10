@@ -3,6 +3,8 @@ using Kash.Application.Interfaces.Repositories;
 using System.Security.Cryptography;
 using Hangfire;
 using Kash.Application.Features.Banca;
+using Kash.Application.Features.Programados;
+using Kash.Application.Features.Traspasos.Commands;
 using Kash.Application.Features.ReglasCategorizacion.Commands;
 using Kash.Application.Features.Gastos.Commands;
 using Kash.Application.Features.Ingresos.Commands;
@@ -63,6 +65,7 @@ public sealed class BancaService : IBancaService
     private readonly IMovimientoBulkCreator _bulkCreator;
     private readonly IReglaCategorizacionReadRepository _reglas;
     private readonly IPushService _push;
+    private readonly IOcurrenciasProgramadoService _ocurrencias;
 
     public BancaService(
         KashDbContext db,
@@ -76,9 +79,11 @@ public sealed class BancaService : IBancaService
         ICacheService cacheService,
         IMovimientoBulkCreator bulkCreator,
         IReglaCategorizacionReadRepository reglas,
-        IPushService push)
+        IPushService push,
+        IOcurrenciasProgramadoService ocurrencias)
     {
         _push = push;
+        _ocurrencias = ocurrencias;
         _cacheService = cacheService;
         _bulkCreator = bulkCreator;
         _reglas = reglas;
@@ -691,13 +696,18 @@ public sealed class BancaService : IBancaService
         if (saldoFijado)
             await _cacheService.RemoveAsync($"list_version:Cuenta:{conexion.UsuarioId}");
 
-        if (conexion.Error is null && !conexion.Caducada
-            && await _db.BancaConfiguraciones.AnyAsync(c => c.UsuarioId == conexion.UsuarioId && c.AutoAceptar, ct))
+        if (conexion.Error is null && !conexion.Caducada)
         {
             try
             {
-                var creados = await AutoAceptarAsync(conexion.UsuarioId, ct);
-                _logger.LogInformation("Conexión {ConexionId}: {Creados} movimientos aceptados automáticamente", conexion.Id, creados);
+                // Los programados esperados se cumplen siempre (no dependen del auto-aceptar); el resto, solo con él.
+                if (await _db.BancaConfiguraciones.AnyAsync(c => c.UsuarioId == conexion.UsuarioId && c.AutoAceptar, ct))
+                {
+                    var creados = await AutoAceptarAsync(conexion.UsuarioId, ct);
+                    _logger.LogInformation("Conexión {ConexionId}: {Creados} movimientos aceptados automáticamente", conexion.Id, creados);
+                }
+                else
+                    await EmparejarPendientesAsync(conexion.UsuarioId, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -770,9 +780,12 @@ public sealed class BancaService : IBancaService
                 join x in _db.BancaConexiones on c.ConexionId equals x.Id
                 where m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && c.CuentaKashId != null
                 orderby m.Fecha descending
-                select new { m.Id, m.Fecha, m.Descripcion, m.Importe, m.EsGasto, CuentaKashId = c.CuentaKashId!.Value, x.Banco, m.Provisional, m.Mcc })
+                select new { m.Id, m.Fecha, m.Descripcion, m.Importe, m.EsGasto, CuentaKashId = c.CuentaKashId!.Value, x.Banco, m.Provisional, m.Mcc, m.SinEncaje })
             .AsNoTracking().ToListAsync(ct);
         var provisionales = pendientes.Where(p => p.Provisional).Select(p => p.Id.ToString()).ToHashSet();
+        // «¿Es <programado>?»: lo que podría ser una ocurrencia esperada (salvo que el usuario ya dijera que no).
+        var candidatos = await CandidatosPendientesAsync(usuarioId, pendientes.Where(p => !p.SinEncaje)
+            .Select(p => (p.Id, new MovimientoBancoEncaje(p.CuentaKashId, p.EsGasto, p.Fecha, p.Importe, p.Descripcion))), ct);
         var mccs = pendientes.Where(p => p.Mcc is not null).ToDictionary(p => p.Id.ToString(), p => p.Mcc!);
 
         // Parejas salida/entrada entre dos cuentas tuyas: mismo importe y como mucho 2 días de diferencia.
@@ -829,7 +842,8 @@ public sealed class BancaService : IBancaService
                     p.ProveedorNombre ?? (esGasto ? contraparte : null),
                     p.EsDuplicado, p.ReglaAplicada, p.ReglaPatron, p.SugerenciaOrigen,
                     pareja, provisionales.Contains(p.Id), PatronBanco.Sugerido(p.Descripcion), contraparte,
-                    mencionada, mencionada is { } m ? nombresCuentas[m] : null);
+                    mencionada, mencionada is { } m ? nombresCuentas[m] : null,
+                    candidatos.GetValueOrDefault(Guid.Parse(p.Id)));
             })
             .ToList());
     }
@@ -886,13 +900,21 @@ public sealed class BancaService : IBancaService
     /// </summary>
     public async Task<Result<IReadOnlyList<MovimientoBancoResumen>>> EmparejarPendientesAsync(Guid usuarioId, CancellationToken ct = default)
     {
+        // Primero lo ya registrado a mano (así un recibo apuntado a mano no se crea otra vez); luego los programados esperados.
+        var registrados = await EmparejarRegistradosAsync(usuarioId, ct);
+        var encajados = await EncajarEsperadosAsync(usuarioId, registrados.Select(r => r.Id).ToList(), ct);
+        return Result.Success<IReadOnlyList<MovimientoBancoResumen>>([.. registrados, .. encajados]);
+    }
+
+    private async Task<List<MovimientoBancoResumen>> EmparejarRegistradosAsync(Guid usuarioId, CancellationToken ct)
+    {
         var pendientes = await (
                 from m in _db.BancaMovimientos.AsTracking()
                 join c in _db.BancaCuentas on m.CuentaBancoId equals c.Id
                 where m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && c.CuentaKashId != null
                 select new { Movimiento = m, KashId = c.CuentaKashId!.Value })
             .ToListAsync(ct);
-        if (pendientes.Count == 0) return Result.Success<IReadOnlyList<MovimientoBancoResumen>>([]);
+        if (pendientes.Count == 0) return [];
 
         var usuario = UsuarioId.CreateFromDatabase(usuarioId);
         var ids = pendientes.Select(p => CuentaId.CreateFromDatabase(p.KashId)).Distinct().ToList();
@@ -951,7 +973,318 @@ public sealed class BancaService : IBancaService
         }
 
         if (emparejados.Count > 0) await _db.SaveChangesAsync(ct);
-        return Result.Success<IReadOnlyList<MovimientoBancoResumen>>(emparejados);
+        return emparejados;
+    }
+
+    // ---------------------------------------------------------------- Programados esperados
+
+    /// <summary>
+    /// Cumple las ocurrencias esperadas con los pendientes que encajan de forma segura (ver <see cref="EncajeProgramado"/>):
+    /// crea el movimiento con la fecha y el importe del banco y la clasificación del programado. Los recién emparejados
+    /// con un movimiento apuntado a mano solo dan la ocurrencia por cumplida (no se crea nada).
+    /// </summary>
+    private async Task<List<MovimientoBancoResumen>> EncajarEsperadosAsync(Guid usuarioId, IReadOnlyCollection<Guid> recienEmparejados, CancellationToken ct)
+    {
+        var programados = await _ocurrencias.ProgramadosEsperablesAsync(usuarioId, ct);
+        if (programados.Count == 0) return [];
+        var disponible = await _ocurrencias.DisponibilidadAsync(usuarioId, ct);
+        var usadas = new HashSet<(string, Guid, DateTime)>();
+        bool Libre(ProgramadoEsperable p, DateTime d) => !usadas.Contains((p.Tipo, p.Id, d)) && disponible(p, d);
+
+        var filas = await (
+                from m in _db.BancaMovimientos.AsNoTracking()
+                join c in _db.BancaCuentas on m.CuentaBancoId equals c.Id
+                where m.UsuarioId == usuarioId && c.CuentaKashId != null && !m.Provisional && !m.SinEncaje
+                    && (m.Estado == BancaMovimientoRecord.EstadoPendiente && !m.SinAuto || recienEmparejados.Contains(m.Id))
+                orderby m.Fecha
+                select new { m.Id, m.Estado, m.MovimientoKashId, KashId = c.CuentaKashId!.Value, m.EsGasto, m.Fecha, m.Importe, m.Descripcion })
+            .ToListAsync(ct);
+
+        var encajados = new List<MovimientoBancoResumen>();
+        foreach (var f in filas)
+        {
+            var mov = new MovimientoBancoEncaje(f.KashId, f.EsGasto, f.Fecha, f.Importe, f.Descripcion);
+            var r = EncajeProgramado.Clasificar(mov, EncajeProgramado.Candidatas(mov, programados, Libre));
+            if (r.Nivel != NivelEncaje.Seguro) continue;
+            var c = r.Candidatas[0];
+
+            if (f.Estado == BancaMovimientoRecord.EstadoEmparejado)
+            {
+                if (await ReservarOcurrenciaAsync(usuarioId, c, ct) is { } reservada)
+                {
+                    reservada.Fila.MovimientoKashId = f.MovimientoKashId;
+                    reservada.Fila.BancaMovimientoId = f.Id;
+                    await AprenderHuellaAsync(c.Programado, r.Huella, siempre: false, ct);
+                    await _db.SaveChangesAsync(ct);
+                    usadas.Add((c.Programado.Tipo, c.Programado.Id, c.FechaPrevista));
+                }
+                continue;
+            }
+
+            try
+            {
+                var cumplido = await CumplirAsync(usuarioId, f.Id, c, r.Huella, auto: true, aprenderSiempre: false, ct);
+                if (cumplido.IsFailure) continue;
+                usadas.Add((c.Programado.Tipo, c.Programado.Id, c.FechaPrevista));
+                encajados.Add(cumplido.Value);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Se queda en la bandeja con la sugerencia; el resto sigue.
+                _logger.LogWarning(ex, "No se pudo cumplir el programado {ProgramadoId} con el movimiento {MovimientoId}", c.Programado.Id, f.Id);
+            }
+        }
+        return encajados;
+    }
+
+    public async Task<Result<Guid>> ConfirmarProgramadoAsync(Guid usuarioId, Guid movimientoBancoId, string tipo, Guid programadoId, DateTime fechaPrevista, CancellationToken ct = default)
+    {
+        var f = await (
+                from m in _db.BancaMovimientos.AsNoTracking()
+                join c in _db.BancaCuentas on m.CuentaBancoId equals c.Id
+                where m.Id == movimientoBancoId && m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && c.CuentaKashId != null
+                select new { KashId = c.CuentaKashId!.Value, m.EsGasto, m.Fecha, m.Importe, m.Descripcion })
+            .FirstOrDefaultAsync(ct);
+        if (f is null) return Result.Failure<Guid>(BancaErrors.NoEncontrado);
+
+        var programado = (await _ocurrencias.ProgramadosEsperablesAsync(usuarioId, ct)).FirstOrDefault(p => p.Tipo == tipo && p.Id == programadoId);
+        if (programado is null) return Result.Failure<Guid>(BancaErrors.NoEncontrado);
+
+        // Se vuelve a comprobar en el servidor: la ocurrencia sigue esperada y el movimiento es una de sus candidatas.
+        var mov = new MovimientoBancoEncaje(f.KashId, f.EsGasto, f.Fecha, f.Importe, f.Descripcion);
+        var disponible = await _ocurrencias.DisponibilidadAsync(usuarioId, ct);
+        var candidata = EncajeProgramado.Candidatas(mov, [programado], disponible).FirstOrDefault(c => c.FechaPrevista == fechaPrevista.Date);
+        if (candidata is null) return Result.Failure<Guid>(BancaErrors.ProgramadoNoEncaja);
+
+        var cumplido = await CumplirAsync(usuarioId, movimientoBancoId, candidata, EncajeProgramado.Huella(f.Descripcion), auto: false, aprenderSiempre: true, ct);
+        return cumplido.IsFailure ? Result.Failure<Guid>(cumplido.Error) : Result.Success(cumplido.Value.Id);
+    }
+
+    public async Task<Result> RechazarProgramadoAsync(Guid usuarioId, Guid movimientoBancoId, CancellationToken ct = default)
+    {
+        var filas = await _db.BancaMovimientos
+            .Where(m => m.Id == movimientoBancoId && m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente)
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.SinEncaje, true), ct);
+        return filas == 0 ? Result.Failure(BancaErrors.NoEncontrado) : Result.Success();
+    }
+
+    /// <summary>
+    /// Cumple la ocurrencia con el pendiente: la reserva (si otro proceso se adelantó, no crea nada), crea el gasto,
+    /// ingreso o traspaso con fecha e importe del banco y la clasificación del programado, y avisa «recibo recibido».
+    /// Devuelve el resumen con el id del movimiento del banco.
+    /// </summary>
+    private async Task<Result<MovimientoBancoResumen>> CumplirAsync(Guid usuarioId, Guid movimientoBancoId, OcurrenciaCandidata c,
+        string? huella, bool auto, bool aprenderSiempre, CancellationToken ct)
+    {
+        var lado = await (
+                from m in _db.BancaMovimientos.AsTracking()
+                join cb in _db.BancaCuentas on m.CuentaBancoId equals cb.Id
+                where m.Id == movimientoBancoId && m.UsuarioId == usuarioId && m.Estado == BancaMovimientoRecord.EstadoPendiente && cb.CuentaKashId != null
+                select new { Movimiento = m, KashId = cb.CuentaKashId!.Value, cb.SaldoFijadoEn })
+            .FirstOrDefaultAsync(ct);
+        if (lado is null) return Result.Failure<MovimientoBancoResumen>(BancaErrors.NoEncontrado);
+        var mov = lado.Movimiento;
+        var p = c.Programado;
+
+        var reservada = await ReservarOcurrenciaAsync(usuarioId, c, ct);
+        if (reservada is null) return Result.Failure<MovimientoBancoResumen>(BancaErrors.ProgramadoNoEncaja);
+
+        // Como cualquier pendiente: no mueve el saldo si ya estaba dentro del saldo fijado del banco.
+        var saldoIncluido = mov.Fecha.Date <= lado.SaldoFijadoEn?.Date;
+        Guid? kashId;
+        try
+        {
+            if (p.Tipo == TipoProgramado.Traspaso)
+            {
+                var (origen, destino) = (p.CuentaSalida!.Value, p.CuentaEntrada!.Value);
+                var cuentas = await CuentasDelUsuarioAsync(usuarioId, [origen, destino], ct);
+                if (cuentas.Count < 2) throw new InvalidOperationException("Las cuentas del traspaso programado ya no existen.");
+                var descripcion = await DescripcionTraspasoProgramadoAsync(p.Id, ct);
+                var traspaso = CrearTraspaso(cuentas[origen], cuentas[destino], Cantidad.CreateFromDatabase(mov.Importe), mov.Fecha,
+                    descripcion ?? mov.Descripcion, usuarioId);
+                var (delBanco, otra) = mov.EsGasto ? (origen, destino) : (destino, origen);
+                if (!saldoIncluido) Mover(cuentas[delBanco], mov.EsGasto ? -mov.Importe : mov.Importe);
+                // El otro lado se mueve ya; si también tiene banco, su movimiento se empareja después con este traspaso.
+                Mover(cuentas[otra], mov.EsGasto ? mov.Importe : -mov.Importe);
+                kashId = traspaso.Id.Value;
+            }
+            else
+            {
+                var datos = await DatosProgramadoAsync(p, ct)
+                    ?? throw new InvalidOperationException("El programado ya no existe.");
+                var resultado = await _bulkCreator.CrearAsync(usuarioId, [new MovimientoACrear(
+                        p.Tipo == TipoProgramado.Gasto, mov.Importe, mov.Fecha, datos.Descripcion ?? mov.Descripcion,
+                        datos.Categoria, datos.Concepto, datos.Cuenta, datos.FormaPago, datos.Proveedor, datos.PersonaId, datos.ClienteId)],
+                    ct, aplicarSaldo: !saldoIncluido);
+                if (resultado.Fallidos > 0) throw new InvalidOperationException("No se pudo crear el movimiento del programado.");
+                kashId = (resultado.GastoIds ?? []).Concat(resultado.IngresoIds ?? []).FirstOrDefault();
+                (mov.CategoriaNombre, mov.ConceptoNombre) = (Recortar200(datos.Categoria), Recortar200(datos.Concepto));
+            }
+        }
+        catch
+        {
+            await LiberarOcurrenciaAsync(reservada, ct);
+            throw;
+        }
+
+        mov.Estado = BancaMovimientoRecord.EstadoAceptado;
+        mov.MovimientoKashId = kashId;
+        mov.AceptadoAuto = auto;
+        reservada.Fila.MovimientoKashId = kashId;
+        reservada.Fila.BancaMovimientoId = mov.Id;
+        reservada.Fila.FechaActualizacion = DateTime.UtcNow;
+        await AprenderHuellaAsync(p, huella, aprenderSiempre, ct);
+        await _db.SaveChangesAsync(ct);
+
+        await _cacheService.RemoveAsync($"list_version:Cuenta:{usuarioId}");
+        if (p.Tipo == TipoProgramado.Traspaso) await InvalidarTraspasosAsync(usuarioId);
+        await _ocurrencias.AvisarRecibidoAsync(usuarioId, p, mov.Importe, mov.Fecha, ct);
+
+        var nombres = await NombresCuentasKashAsync(usuarioId, ct);
+        return Result.Success(new MovimientoBancoResumen(mov.Id, mov.Fecha, mov.Descripcion, mov.Importe, mov.EsGasto ? "gasto" : "ingreso",
+            nombres.TryGetValue(lado.KashId, out var n) ? n.Nombre : ""));
+    }
+
+    private sealed record OcurrenciaReservada(ProgramadoOcurrenciaRecord Fila, bool Nueva);
+
+    /// <summary>
+    /// Pasa la ocurrencia a cumplida de forma atómica (de esperada, o creándola si aún no existía). Null si otro
+    /// proceso ya la cumplió, venció o registró.
+    /// </summary>
+    private async Task<OcurrenciaReservada?> ReservarOcurrenciaAsync(Guid usuarioId, OcurrenciaCandidata c, CancellationToken ct)
+    {
+        var (tipo, id, fecha) = (c.Programado.Tipo, c.Programado.Id, c.FechaPrevista.Date);
+        var cambiadas = await _db.ProgramadoOcurrencias
+            .Where(o => o.TipoProgramado == tipo && o.ProgramadoId == id && o.FechaPrevista == fecha && o.Estado == ProgramadoOcurrenciaRecord.EstadoEsperada)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Estado, ProgramadoOcurrenciaRecord.EstadoCumplida)
+                .SetProperty(o => o.FechaActualizacion, DateTime.UtcNow), ct);
+        if (cambiadas == 1)
+            return new OcurrenciaReservada(await _db.ProgramadoOcurrencias.AsTracking()
+                .FirstAsync(o => o.TipoProgramado == tipo && o.ProgramadoId == id && o.FechaPrevista == fecha, ct), false);
+
+        var (desde, hasta) = EncajeProgramado.Ventana(c.Programado.Frecuencia, fecha);
+        var fila = new ProgramadoOcurrenciaRecord
+        {
+            Id = Guid.NewGuid(), UsuarioId = usuarioId, TipoProgramado = tipo, ProgramadoId = id, FechaPrevista = fecha,
+            VentanaDesde = desde, VentanaHasta = hasta, Estado = ProgramadoOcurrenciaRecord.EstadoCumplida, FechaActualizacion = DateTime.UtcNow
+        };
+        var entrada = _db.ProgramadoOcurrencias.Add(fila);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+            return new OcurrenciaReservada(fila, true);
+        }
+        catch (DbUpdateException)
+        {
+            // Ya existía con otro estado (cumplida, vencida o creada): no está disponible.
+            entrada.State = EntityState.Detached;
+            return null;
+        }
+    }
+
+    /// <summary>Deshace la reserva si no se pudo crear el movimiento: vuelve a esperada (o desaparece si la creó la reserva).</summary>
+    private async Task LiberarOcurrenciaAsync(OcurrenciaReservada reservada, CancellationToken ct)
+    {
+        var id = reservada.Fila.Id;
+        _db.Entry(reservada.Fila).State = EntityState.Detached;
+        if (reservada.Nueva)
+            await _db.ProgramadoOcurrencias.Where(o => o.Id == id).ExecuteDeleteAsync(ct);
+        else
+            await _db.ProgramadoOcurrencias.Where(o => o.Id == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(o => o.Estado, ProgramadoOcurrenciaRecord.EstadoEsperada), ct);
+    }
+
+    /// <summary>Guarda la huella en el programado si aún no tenía (o siempre, cuando la confirma el usuario).</summary>
+    private async Task AprenderHuellaAsync(ProgramadoEsperable p, string? huella, bool siempre, CancellationToken ct)
+    {
+        if (huella is null || p.Huella == huella || (!siempre && p.Huella is not null)) return;
+        switch (p.Tipo)
+        {
+            case TipoProgramado.Gasto:
+                var gastoId = GastoProgramadoId.CreateFromDatabase(p.Id);
+                (await _db.Set<GastoProgramado>().AsTracking().FirstOrDefaultAsync(g => g.Id == gastoId, ct))?.AprenderHuella(huella);
+                break;
+            case TipoProgramado.Ingreso:
+                var ingresoId = IngresoProgramadoId.CreateFromDatabase(p.Id);
+                (await _db.Set<IngresoProgramado>().AsTracking().FirstOrDefaultAsync(i => i.Id == ingresoId, ct))?.AprenderHuella(huella);
+                break;
+            default:
+                var traspasoId = TraspasoProgramadoId.CreateFromDatabase(p.Id);
+                (await _db.Set<TraspasoProgramado>().AsTracking().FirstOrDefaultAsync(t => t.Id == traspasoId, ct))?.AprenderHuella(huella);
+                break;
+        }
+    }
+
+    private sealed record DatosProgramado(string Categoria, string Concepto, string Cuenta, string FormaPago, string? Proveedor,
+        Guid? PersonaId, Guid? ClienteId, string? Descripcion);
+
+    /// <summary>Clasificación del gasto o ingreso programado, por nombre (como la espera el creador en bloque).</summary>
+    private async Task<DatosProgramado?> DatosProgramadoAsync(ProgramadoEsperable p, CancellationToken ct)
+    {
+        Guid conceptoId, cuentaId, formaPagoId;
+        Guid? proveedorId = null, personaId, clienteId = null;
+        string? descripcion;
+        if (p.Tipo == TipoProgramado.Gasto)
+        {
+            var id = GastoProgramadoId.CreateFromDatabase(p.Id);
+            var g = await _db.Set<GastoProgramado>().AsNoTracking().Where(x => x.Id == id)
+                .Select(x => new { x.ConceptoId, x.CuentaId, x.FormaPagoId, x.ProveedorId, x.PersonaId, x.Descripcion }).FirstOrDefaultAsync(ct);
+            if (g is null) return null;
+            (conceptoId, cuentaId, formaPagoId) = (g.ConceptoId.Value, g.CuentaId.Value, g.FormaPagoId.Value);
+            (proveedorId, personaId, descripcion) = (g.ProveedorId?.Value, g.PersonaId?.Value, g.Descripcion?._Value);
+        }
+        else
+        {
+            var id = IngresoProgramadoId.CreateFromDatabase(p.Id);
+            var i = await _db.Set<IngresoProgramado>().AsNoTracking().Where(x => x.Id == id)
+                .Select(x => new { x.ConceptoId, x.CuentaId, x.FormaPagoId, x.ClienteId, x.PersonaId, x.Descripcion }).FirstOrDefaultAsync(ct);
+            if (i is null) return null;
+            (conceptoId, cuentaId, formaPagoId) = (i.ConceptoId.Value, i.CuentaId.Value, i.FormaPagoId.Value);
+            (clienteId, personaId, descripcion) = (i.ClienteId?.Value, i.PersonaId?.Value, i.Descripcion?._Value);
+        }
+
+        var clasificacion = await ClasificacionConceptosAsync([conceptoId], ct);
+        if (!clasificacion.TryGetValue(conceptoId, out var cl)) return null;
+        var cuentaVo = CuentaId.CreateFromDatabase(cuentaId);
+        var cuenta = await _db.Set<Cuenta>().AsNoTracking().Where(c => c.Id == cuentaVo).Select(c => c.Nombre).FirstOrDefaultAsync(ct);
+        var formaPagoVo = FormaPagoId.CreateFromDatabase(formaPagoId);
+        var formaPago = await _db.Set<FormaPago>().AsNoTracking().Where(fp => fp.Id == formaPagoVo).Select(fp => fp.Nombre).FirstOrDefaultAsync(ct);
+        string? proveedor = null;
+        if (proveedorId is { } prov)
+        {
+            var provVo = ProveedorId.CreateFromDatabase(prov);
+            proveedor = (await _db.Set<Proveedor>().AsNoTracking().Where(x => x.Id == provVo).Select(x => x.Nombre).FirstOrDefaultAsync(ct)).Value;
+        }
+        return new DatosProgramado(cl.Categoria, cl.Concepto, cuenta.Value, formaPago.Value, proveedor, personaId, clienteId,
+            string.IsNullOrWhiteSpace(descripcion) ? null : descripcion);
+    }
+
+    private async Task<string?> DescripcionTraspasoProgramadoAsync(Guid traspasoProgramadoId, CancellationToken ct)
+    {
+        var id = TraspasoProgramadoId.CreateFromDatabase(traspasoProgramadoId);
+        var descripcion = await _db.Set<TraspasoProgramado>().AsNoTracking().Where(t => t.Id == id).Select(t => t.Descripcion).FirstOrDefaultAsync(ct);
+        return string.IsNullOrWhiteSpace(descripcion?._Value) ? null : descripcion.Value._Value;
+    }
+
+    /// <summary>Ocurrencias candidatas de cada pendiente (por id), para sugerirlas en la bandeja y apartarlas del auto-aceptar.</summary>
+    private async Task<Dictionary<Guid, List<ProgramadoCandidato>>> CandidatosPendientesAsync(
+        Guid usuarioId, IEnumerable<(Guid Id, MovimientoBancoEncaje Movimiento)> pendientes, CancellationToken ct)
+    {
+        var lista = pendientes.ToList();
+        if (lista.Count == 0) return [];
+        var programados = await _ocurrencias.ProgramadosEsperablesAsync(usuarioId, ct);
+        if (programados.Count == 0) return [];
+        var disponible = await _ocurrencias.DisponibilidadAsync(usuarioId, ct);
+        var resultado = new Dictionary<Guid, List<ProgramadoCandidato>>();
+        foreach (var (id, mov) in lista)
+        {
+            var r = EncajeProgramado.Clasificar(mov, EncajeProgramado.Candidatas(mov, programados, disponible));
+            if (r.Nivel == NivelEncaje.SinCandidatas) continue;
+            resultado[id] = r.Candidatas
+                .Select(c => new ProgramadoCandidato(c.Programado.Tipo, c.Programado.Id, c.Programado.Nombre, c.FechaPrevista, c.Programado.Importe))
+                .ToList();
+        }
+        return resultado;
     }
 
     private sealed record CandidatoEmparejado(Guid Id, bool EsGasto, Guid CuentaId, DateTime Fecha, decimal Importe, Guid? ConceptoId = null);
@@ -1248,6 +1581,8 @@ public sealed class BancaService : IBancaService
             .ToHashSet();
         var claros = bandeja.Value
             .Where(p => p.ReglaAplicada && !p.EsDuplicado && !p.Provisional && p.TraspasoConId is null && p.TraspasoCuentaId is null
+                // Podría ser un programado esperado: lo decide el usuario, nunca una regla.
+                && p.ProgramadosCandidatos is not { Count: > 0 }
                 && !excluidos.Contains(Guid.Parse(p.Id)))
             .Select(p => new MovimientoBancoConfirmar(Guid.Parse(p.Id), p.Fecha, p.Descripcion, p.Importe, p.Tipo, p.CuentaNombre,
                 p.CategoriaNombre, p.ConceptoNombre, p.FormaPagoNombre, p.ProveedorNombre))
@@ -1293,9 +1628,26 @@ public sealed class BancaService : IBancaService
 
         if (mov.MovimientoKashId is { } kashMovimientoId)
         {
-            var borrado = mov.EsGasto
-                ? await _sender.Send(new DeleteGastoCommand(kashMovimientoId), ct)
-                : await _sender.Send(new DeleteIngresoCommand(kashMovimientoId), ct);
+            // Un programado de traspaso cumplido por el banco creó un traspaso, no un gasto o ingreso.
+            var traspasoId = TraspasoId.CreateFromDatabase(kashMovimientoId);
+            var esTraspaso = await _db.Set<Traspaso>().AnyAsync(t => t.Id == traspasoId, ct);
+            var borrado = esTraspaso
+                ? await _sender.Send(new DeleteTraspasoCommand(kashMovimientoId), ct)
+                : mov.EsGasto
+                    ? await _sender.Send(new DeleteGastoCommand(kashMovimientoId), ct)
+                    : await _sender.Send(new DeleteIngresoCommand(kashMovimientoId), ct);
+            if (esTraspaso && borrado.IsSuccess)
+            {
+                // El otro lado del traspaso, si se emparejó con él, vuelve a la bandeja.
+                foreach (var otro in await _db.BancaMovimientos.AsTracking()
+                             .Where(m => m.UsuarioId == usuarioId && m.Id != mov.Id && m.MovimientoKashId == kashMovimientoId
+                                 && m.Estado == BancaMovimientoRecord.EstadoEmparejado).ToListAsync(ct))
+                {
+                    otro.Estado = BancaMovimientoRecord.EstadoPendiente;
+                    otro.MovimientoKashId = null;
+                }
+                await InvalidarTraspasosAsync(usuarioId);
+            }
             // Si el usuario ya lo había borrado, no hay nada que deshacer en Kash.
             if (borrado.IsFailure && borrado.Error.Type != ErrorType.NotFound) return Result.Failure(borrado.Error);
 
@@ -1318,6 +1670,17 @@ public sealed class BancaService : IBancaService
         mov.AceptadoAuto = false;
         mov.SinAuto = true;
         mov.MovimientoKashId = null;
+
+        // Si cumplía un programado, la ocurrencia vuelve a esperarse (o queda vencida si su ventana ya pasó).
+        foreach (var ocurrencia in await _db.ProgramadoOcurrencias.AsTracking()
+                     .Where(o => o.BancaMovimientoId == mov.Id && o.Estado == ProgramadoOcurrenciaRecord.EstadoCumplida).ToListAsync(ct))
+        {
+            ocurrencia.Estado = ocurrencia.VentanaHasta.Date >= DateTime.Today
+                ? ProgramadoOcurrenciaRecord.EstadoEsperada : ProgramadoOcurrenciaRecord.EstadoVencida;
+            ocurrencia.MovimientoKashId = null;
+            ocurrencia.BancaMovimientoId = null;
+            ocurrencia.FechaActualizacion = DateTime.UtcNow;
+        }
         await _db.SaveChangesAsync(ct);
         await _cacheService.RemoveAsync($"list_version:Cuenta:{usuarioId}");
         return Result.Success();

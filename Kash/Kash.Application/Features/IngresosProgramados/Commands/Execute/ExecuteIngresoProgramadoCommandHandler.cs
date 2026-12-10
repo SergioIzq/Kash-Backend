@@ -1,6 +1,7 @@
 ﻿using Kash.Application.Interfaces;
 using Kash.Application.Features.Ingresos.Commands;
 using Kash.Application.Interfaces.Repositories;
+using Kash.Application.Features.Programados;
 using Kash.Domain;
 using SergioIzq.Application.Kernel.Messaging;
 using SergioIzq.Application.Kernel.Services;
@@ -23,6 +24,7 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
     private readonly IReadRepository<Usuario, UsuarioDto, UsuarioId> _usuarioReadRepository;
     private readonly IReadRepository<Cuenta, CuentaDto, CuentaId> _cuentaReadRepository;
     private readonly IMediator _mediator;
+    private readonly IOcurrenciasProgramadoService _ocurrencias;
     private readonly IEmailService _emailService;
     private readonly IPushService _push;
     private readonly ILogger<ExecuteIngresoProgramadoCommandHandler> _logger;
@@ -32,6 +34,7 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
         IReadRepository<Usuario, UsuarioDto, UsuarioId> usuarioReadRepository,
         IReadRepository<Cuenta, CuentaDto, CuentaId> cuentaReadRepository,
         IMediator mediator,
+        IOcurrenciasProgramadoService ocurrencias,
         IEmailService emailService,
         IPushService push,
         ILogger<ExecuteIngresoProgramadoCommandHandler> logger)
@@ -40,6 +43,7 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
         _usuarioReadRepository = usuarioReadRepository;
         _cuentaReadRepository = cuentaReadRepository;
         _mediator = mediator;
+        _ocurrencias = ocurrencias;
         _emailService = emailService;
         _push = push;
         _logger = logger;
@@ -88,6 +92,19 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
                 }
             }
 
+            // Cuenta vinculada al banco con conexión sana: no se crea, se espera el movimiento del banco.
+            // ponytail: las cuentas remuneradas (interés calculado al ejecutar) siguen creándose siempre; su importe no se conoce antes.
+            var ejecucion = ingresoProgramado.InteresAnual is null
+                ? await _ocurrencias.DecidirEjecucionAsync(TipoProgramado.Ingreso, ingresoProgramado.Id, ingresoProgramado.UsuarioId,
+                ingresoProgramado.Frecuencia, ingresoProgramado.FechaEjecucion, [ingresoProgramado.CuentaId], request.FechaPrevista, cancellationToken)
+                : null;
+            if (ejecucion is { Decision: not DecisionEjecucion.Crear })
+            {
+                _logger.LogInformation("IngresoProgramado {Id}: ocurrencia del {Fecha:yyyy-MM-dd} {Decision}, no se crea",
+                    request.hangfireId, ejecucion.FechaPrevista, ejecucion.Decision);
+                return Result.Success();
+            }
+
             // 2. Crear el ingreso real
             var createIngresoCommand = new CreateIngresoCommand
             {
@@ -108,6 +125,9 @@ public sealed class ExecuteIngresoProgramadoCommandHandler : ICommandHandler<Exe
             if (result.IsSuccess)
             {
                 creado = true;
+                if (ejecucion is { CuentaVinculada: true })
+                    await _ocurrencias.RegistrarCreadaAsync(TipoProgramado.Ingreso, ingresoProgramado.Id, ingresoProgramado.UsuarioId,
+                        ingresoProgramado.Frecuencia, ejecucion!.FechaPrevista, result.Value, cancellationToken);
                 if (_logger.IsEnabled(LogLevel.Information))
                 {
                     _logger.LogInformation("Ingreso creado exitosamente desde IngresoProgramado {IngresoProgramadoId}", request.hangfireId);

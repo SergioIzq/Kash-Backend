@@ -109,6 +109,8 @@ public sealed class BancaMovimientoRecord
     /// <summary>Cómo lo clasificó el usuario (al aceptarlo, o el movimiento de Kash con el que se emparejó): de aquí salen las reglas.</summary>
     public string? CategoriaNombre { get; set; }
     public string? ConceptoNombre { get; set; }
+    /// <summary>El usuario rechazó la sugerencia de programado: no se vuelve a sugerir y sigue el flujo normal.</summary>
+    public bool SinEncaje { get; set; }
 
     public const string EstadoPendiente = "pendiente";
     /// <summary>Ya estaba registrado en Kash (mismo importe y tipo, ±3 días): no se crea de nuevo.</summary>

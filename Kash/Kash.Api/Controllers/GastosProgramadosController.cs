@@ -60,6 +60,8 @@ public class GastosProgramadosController : AbsController
         var command = new CreateGastoProgramadoCommand
         {
             Importe = request.Importe,
+            ImporteVariable = request.ImporteVariable,
+            MargenImporte = request.MargenImporte,
             Frecuencia = request.Frecuencia,
             FechaEjecucion = request.FechaEjecucion,
             Descripcion = request.Descripcion,
@@ -96,6 +98,8 @@ public class GastosProgramadosController : AbsController
         {
             Id = id,
             Importe = request.Importe,
+            ImporteVariable = request.ImporteVariable,
+            MargenImporte = request.MargenImporte,
             Frecuencia = request.Frecuencia,
             FechaEjecucion = request.FechaEjecucion,
             Descripcion = request.Descripcion,
@@ -141,7 +145,9 @@ public record CreateGastoProgramadoRequest(
     string? ProveedorNombre = null,
     string? PersonaNombre = null,
     string? FormaPagoNombre = null,
-    string? CuentaNombre = null
+    string? CuentaNombre = null,
+    bool ImporteVariable = false,
+    decimal? MargenImporte = null
 );
 
 public record UpdateGastoProgramadoRequest(
@@ -160,5 +166,7 @@ public record UpdateGastoProgramadoRequest(
     string? ProveedorNombre = null,
     string? PersonaNombre = null,
     string? FormaPagoNombre = null,
-    string? CuentaNombre = null
+    string? CuentaNombre = null,
+    bool ImporteVariable = false,
+    decimal? MargenImporte = null
 );

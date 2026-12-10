@@ -1,5 +1,6 @@
 ﻿using Kash.Application.Interfaces;
 using Kash.Application.Features.Gastos.Commands;
+using Kash.Application.Features.Programados;
 using Kash.Domain;
 using SergioIzq.Application.Kernel.Messaging;
 using SergioIzq.Application.Kernel.Services;
@@ -21,6 +22,7 @@ public sealed class ExecuteGastoProgramadoCommandHandler : ICommandHandler<Execu
     private readonly IReadRepository<GastoProgramado, GastoProgramadoDto, GastoProgramadoId> _gastoProgramadoReadRepository;
     private readonly IReadRepository<Usuario, UsuarioDto, UsuarioId> _usuarioReadRepository;
     private readonly IMediator _mediator;
+    private readonly IOcurrenciasProgramadoService _ocurrencias;
     private readonly IEmailService _emailService;
     private readonly IPushService _push;
     private readonly ILogger<ExecuteGastoProgramadoCommandHandler> _logger;
@@ -29,6 +31,7 @@ public sealed class ExecuteGastoProgramadoCommandHandler : ICommandHandler<Execu
         IReadRepository<GastoProgramado, GastoProgramadoDto, GastoProgramadoId> gastoProgramadoReadRepository,
         IReadRepository<Usuario, UsuarioDto, UsuarioId> usuarioReadRepository,
         IMediator mediator,
+        IOcurrenciasProgramadoService ocurrencias,
         IEmailService emailService,
         IPushService push,
         ILogger<ExecuteGastoProgramadoCommandHandler> logger)
@@ -36,6 +39,7 @@ public sealed class ExecuteGastoProgramadoCommandHandler : ICommandHandler<Execu
         _gastoProgramadoReadRepository = gastoProgramadoReadRepository;
         _usuarioReadRepository = usuarioReadRepository;
         _mediator = mediator;
+        _ocurrencias = ocurrencias;
         _emailService = emailService;
         _push = push;
         _logger = logger;
@@ -72,6 +76,16 @@ public sealed class ExecuteGastoProgramadoCommandHandler : ICommandHandler<Execu
                 return Result.Success();
             }
 
+            // Cuenta vinculada al banco con conexión sana: no se crea, se espera el movimiento del banco.
+            var ejecucion = await _ocurrencias.DecidirEjecucionAsync(TipoProgramado.Gasto, gastoProgramado.Id, gastoProgramado.UsuarioId,
+                gastoProgramado.Frecuencia, gastoProgramado.FechaEjecucion, [gastoProgramado.CuentaId], request.FechaPrevista, cancellationToken);
+            if (ejecucion.Decision != DecisionEjecucion.Crear)
+            {
+                _logger.LogInformation("GastoProgramado {Id}: ocurrencia del {Fecha:yyyy-MM-dd} {Decision}, no se crea",
+                    request.GastoProgramadoId, ejecucion.FechaPrevista, ejecucion.Decision);
+                return Result.Success();
+            }
+
             // 2. Crear el gasto real
             var createGastoCommand = new CreateGastoCommand
             {
@@ -92,6 +106,9 @@ public sealed class ExecuteGastoProgramadoCommandHandler : ICommandHandler<Execu
             if (result.IsSuccess)
             {
                 creado = true;
+                if (ejecucion.CuentaVinculada)
+                    await _ocurrencias.RegistrarCreadaAsync(TipoProgramado.Gasto, gastoProgramado.Id, gastoProgramado.UsuarioId,
+                        gastoProgramado.Frecuencia, ejecucion!.FechaPrevista, result.Value, cancellationToken);
                 if (_logger.IsEnabled(LogLevel.Information))
                 {
                     _logger.LogInformation("Gasto creado exitosamente desde GastoProgramado {GastoProgramadoId}", request.GastoProgramadoId);

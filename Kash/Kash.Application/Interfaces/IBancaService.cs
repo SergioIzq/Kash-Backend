@@ -27,6 +27,10 @@ public interface IBancaService
     Task<Result> SetAutoAceptarAsync(Guid usuarioId, bool activo, CancellationToken ct = default);
     Task<Result<IReadOnlyList<MovimientoBancoResumen>>> GetAutomaticosAsync(Guid usuarioId, CancellationToken ct = default);
     Task<Result> DeshacerAutomaticoAsync(Guid usuarioId, Guid movimientoBancoId, CancellationToken ct = default);
+    /// <summary>El usuario confirma que el pendiente es esa ocurrencia del programado: se cumple y el programado aprende su huella.</summary>
+    Task<Result<Guid>> ConfirmarProgramadoAsync(Guid usuarioId, Guid movimientoBancoId, string tipo, Guid programadoId, DateTime fechaPrevista, CancellationToken ct = default);
+    /// <summary>El usuario dice que el pendiente no es ningún programado: no se vuelve a sugerir.</summary>
+    Task<Result> RechazarProgramadoAsync(Guid usuarioId, Guid movimientoBancoId, CancellationToken ct = default);
     Task<Result<IReadOnlyList<Guid>>> GetConfirmadosAsync(Guid usuarioId, CancellationToken ct = default);
     Task<Result<IReadOnlyList<MovimientoBancoResumen>>> GetSinConfirmarAsync(Guid usuarioId, CancellationToken ct = default);
     Task<Result> AjustarSaldoAsync(Guid usuarioId, Guid cuentaBancoId, CancellationToken ct = default);
