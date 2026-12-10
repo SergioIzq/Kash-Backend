@@ -12,6 +12,12 @@
         public bool Activo { get; init; }
         public string HangfireJobId { get; init; } = string.Empty;
 
+        /// <summary>El banco puede cobrar otro importe dentro de <see cref="MargenImporte"/> %.</summary>
+        public bool ImporteVariable { get; init; }
+        public decimal? MargenImporte { get; init; }
+        /// <summary>Contraparte del banco aprendida para este programado.</summary>
+        public string? Huella { get; init; }
+
         // Relaciones (Flattened)
         public Guid ConceptoId { get; init; }
         public string ConceptoNombre { get; init; } = string.Empty;

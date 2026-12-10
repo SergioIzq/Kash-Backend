@@ -188,6 +188,11 @@ public sealed class CreateIngresoProgramadoCommandHandler
         if (interes.IsFailure)
             throw new InvalidOperationException(interes.Error.Message);
 
+        var entidad = ingresoProgramado;
+        var importeVariable = entidad.ConfigurarImporte(command.ImporteVariable, command.MargenImporte);
+        if (importeVariable.IsFailure)
+            throw new InvalidOperationException(importeVariable.Error.Message);
+
         return ingresoProgramado;
     }
 

@@ -322,20 +322,23 @@ public sealed class DashboardRepository : ApplicationInterface.IDashboardReposit
             SELECT 'gasto' AS Tipo, gp.id_cuenta AS CuentaId, NULL AS CuentaDestinoId, gp.fecha_ejecucion AS FechaEjecucion,
                    gp.frecuencia AS Frecuencia, gp.importe AS Importe, NULL AS InteresAnual,
                    COALESCE(NULLIF(con.nombre, ''), NULLIF(gp.descripcion, ''), 'Gasto programado') AS Concepto,
-                   COALESCE(cat.nombre, '') AS CategoriaNombre
+                   COALESCE(cat.nombre, '') AS CategoriaNombre,
+                   (SELECT GROUP_CONCAT(DATE_FORMAT(o.fecha_prevista, '%Y-%m-%d')) FROM programado_ocurrencias o WHERE o.tipo_programado = 'gasto' AND o.id_programado = gp.id AND o.estado = 'cumplida' AND o.fecha_prevista >= CURDATE()) AS Cumplidas
             FROM gastos_programados gp
             LEFT JOIN conceptos con ON gp.id_concepto = con.id
             LEFT JOIN categorias cat ON con.id_categoria = cat.id
             WHERE gp.id_usuario = @UsuarioId AND gp.activo = 1
             UNION ALL
             SELECT 'ingreso', ip.id_cuenta, NULL, ip.fecha_ejecucion, ip.frecuencia, ip.importe, ip.interes_anual,
-                   COALESCE(NULLIF(con.nombre, ''), NULLIF(ip.descripcion, ''), 'Ingreso programado'), ''
+                   COALESCE(NULLIF(con.nombre, ''), NULLIF(ip.descripcion, ''), 'Ingreso programado'), '',
+                   (SELECT GROUP_CONCAT(DATE_FORMAT(o.fecha_prevista, '%Y-%m-%d')) FROM programado_ocurrencias o WHERE o.tipo_programado = 'ingreso' AND o.id_programado = ip.id AND o.estado = 'cumplida' AND o.fecha_prevista >= CURDATE())
             FROM ingresos_programados ip
             LEFT JOIN conceptos con ON ip.id_concepto = con.id
             WHERE ip.id_usuario = @UsuarioId AND ip.activo = 1
             UNION ALL
             SELECT 'traspaso', tp.id_cuenta_origen, tp.id_cuenta_destino, tp.fecha_ejecucion, tp.frecuencia, tp.importe, NULL,
-                   COALESCE(NULLIF(tp.descripcion, ''), 'Traspaso programado'), ''
+                   COALESCE(NULLIF(tp.descripcion, ''), 'Traspaso programado'), '',
+                   (SELECT GROUP_CONCAT(DATE_FORMAT(o.fecha_prevista, '%Y-%m-%d')) FROM programado_ocurrencias o WHERE o.tipo_programado = 'traspaso' AND o.id_programado = tp.id AND o.estado = 'cumplida' AND o.fecha_prevista >= CURDATE())
             FROM traspasos_programados tp
             WHERE tp.id_usuario = @UsuarioId AND tp.activo = 1";
         var filas = await connection.QueryAsync<ApplicationInterface.ProgramadoCuentaFila>(

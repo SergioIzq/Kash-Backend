@@ -56,6 +56,8 @@ public class IngresosProgramadosController : AbsController
         var command = new CreateIngresoProgramadoCommand
         {
             Importe = request.Importe,
+            ImporteVariable = request.ImporteVariable,
+            MargenImporte = request.MargenImporte,
             InteresAnual = request.InteresAnual,
             Frecuencia = request.Frecuencia,
             FechaEjecucion = request.FechaEjecucion,
@@ -91,6 +93,8 @@ public class IngresosProgramadosController : AbsController
         {
             Id = id,
             Importe = request.Importe,
+            ImporteVariable = request.ImporteVariable,
+            MargenImporte = request.MargenImporte,
             InteresAnual = request.InteresAnual,
             Frecuencia = request.Frecuencia,
             FechaEjecucion = request.FechaEjecucion,
@@ -142,7 +146,9 @@ public record CreateIngresoProgramadoRequest(
     string? FormaPagoNombre,
     bool Activo,
     /// <summary>% anual para cuentas remuneradas; null = importe fijo.</summary>
-    decimal? InteresAnual = null
+    decimal? InteresAnual = null,
+    bool ImporteVariable = false,
+    decimal? MargenImporte = null
 );
 
 public record UpdateIngresoProgramadoRequest(
@@ -165,5 +171,7 @@ public record UpdateIngresoProgramadoRequest(
     bool Activo,
     Guid UsuarioId,
     /// <summary>% anual para cuentas remuneradas; null = importe fijo.</summary>
-    decimal? InteresAnual = null
+    decimal? InteresAnual = null,
+    bool ImporteVariable = false,
+    decimal? MargenImporte = null
 );

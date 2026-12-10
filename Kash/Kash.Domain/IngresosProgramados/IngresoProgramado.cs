@@ -56,6 +56,26 @@ public sealed class IngresoProgramado : AbsEntity<IngresoProgramadoId>
     public FormaPagoId FormaPagoId { get; private set; }
     public string HangfireJobId { get; private set; } = string.Empty;
 
+    /// <summary>En una cuenta vinculada al banco, el cargo real puede ser otro (luz, agua…): encaja dentro del margen.</summary>
+    public bool ImporteVariable { get; private set; }
+    /// <summary>Diferencia máxima en % con el importe previsto cuando <see cref="ImporteVariable"/>; null si no lo es.</summary>
+    public decimal? MargenImporte { get; private set; }
+    /// <summary>Contraparte con la que el banco describe este programado; la aprende el primer encaje.</summary>
+    public string? Huella { get; private set; }
+
+    /// <summary>Activa o desactiva el importe variable y su margen (1–100 %, 20 si no se indica).</summary>
+    public Result ConfigurarImporte(bool importeVariable, decimal? margen)
+    {
+        var resultado = ImporteProgramado.Margen(importeVariable, margen);
+        if (resultado.IsFailure) return Result.Failure(resultado.Error);
+        ImporteVariable = importeVariable;
+        MargenImporte = resultado.Value;
+        return Result.Success();
+    }
+
+    /// <summary>Guarda cómo describe el banco este programado (contraparte ya normalizada).</summary>
+    public void AprenderHuella(string? huella) => Huella = string.IsNullOrWhiteSpace(huella) ? null : huella.Trim();
+
     /// <summary>
     /// Cuenta remunerada: % de interés anual (TAE). Si tiene valor, cada ejecución crea un ingreso
     /// calculado sobre el saldo de la cuenta en ese momento en lugar de usar <see cref="Importe"/>.

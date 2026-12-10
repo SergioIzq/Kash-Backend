@@ -179,6 +179,10 @@ public sealed class UpdateGastoProgramadoCommandHandler
         {
             throw new InvalidOperationException(result.Error.Message);
         }
+
+        var importeVariable = entity.ConfigurarImporte(command.ImporteVariable, command.MargenImporte);
+        if (importeVariable.IsFailure)
+            throw new InvalidOperationException(importeVariable.Error.Message);
     }
 
     /// <summary>

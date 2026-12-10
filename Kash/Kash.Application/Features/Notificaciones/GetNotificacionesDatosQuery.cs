@@ -46,6 +46,7 @@ public sealed class GetNotificacionesDatosQueryHandler : IQueryHandler<GetNotifi
             var cargos = programados
                 .Where(p => p.Tipo == "gasto")
                 .SelectMany(p => OcurrenciasProgramado.EnRango(p.FechaEjecucion, p.Frecuencia, hoy.AddSeconds(-1), finManana)
+                    .Where(fecha => p.Cumplidas?.Contains(fecha.ToString("yyyy-MM-dd")) != true)
                     .Select(fecha => new MovimientoProgramadoDto { Fecha = fecha, Tipo = "gasto", Concepto = p.Concepto, Importe = p.Importe }))
                 .OrderBy(m => m.Fecha)
                 .ToList();
@@ -111,6 +112,7 @@ public static class AvisosCalculo
         {
             foreach (var fecha in OcurrenciasProgramado.EnRango(p.FechaEjecucion, p.Frecuencia, desde, hasta))
             {
+                if (p.Cumplidas?.Contains(fecha.ToString("yyyy-MM-dd")) == true) continue;
                 switch (p.Tipo)
                 {
                     case "gasto":

@@ -6,4 +6,5 @@ namespace Kash.Application.Features.TraspasosProgramados.Commands.Execute;
 /// Comando que Hangfire ejecutará para crear un Traspaso real desde un TraspasoProgramado.
 /// Este comando es la unión entre la programación (Hangfire) y la lógica de negocio (CQRS).
 /// </summary>
-public sealed record ExecuteTraspasoProgramadoCommand(Guid TraspasoProgramadoId) : ICommand;
+/// <param name="FechaPrevista">Ocurrencia concreta (la usa el vencimiento); null = la más cercana a hoy.</param>
+public sealed record ExecuteTraspasoProgramadoCommand(Guid TraspasoProgramadoId, DateTime? FechaPrevista = null) : ICommand;

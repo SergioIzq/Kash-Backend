@@ -37,6 +37,9 @@ namespace Kash.Infrastructure.Persistence.Data.TraspasoProgramados
                     "tp.descripcion as Descripcion",
                     "tp.activo as Activo",
                     "tp.hangfire_job_id as HangfireJobId",
+                    "tp.importe_variable as ImporteVariable",
+                    "tp.margen_importe as MargenImporte",
+                    "tp.huella as Huella",
                     "tp.fecha_creacion as FechaCreacion"
                 },
                 joinClause: @"LEFT JOIN cuentas co ON tp.id_cuenta_origen = co.id

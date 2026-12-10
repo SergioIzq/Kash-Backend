@@ -26,6 +26,18 @@ public class AvisosCalculoTests
     }
 
     [Fact]
+    public void Una_ocurrencia_ya_cumplida_por_el_banco_no_se_proyecta()
+    {
+        var cuentas = new[] { new CuentaSaldoFila { Id = Cuenta, Nombre = "Nómina", Saldo = 100 } };
+        var programados = new[]
+        {
+            new ProgramadoCuentaFila { Tipo = "gasto", CuentaId = Cuenta, FechaEjecucion = new DateTime(2026, 12, 10), Frecuencia = "MENSUAL", Importe = 150, Cumplidas = "2026-12-10" }
+        };
+
+        Assert.Empty(AvisosCalculo.CuentasEnNegativo(cuentas, programados, 20, Hoy));
+    }
+
+    [Fact]
     public void Un_traspaso_saca_de_una_cuenta_y_mete_en_la_otra()
     {
         var cuentas = new[]

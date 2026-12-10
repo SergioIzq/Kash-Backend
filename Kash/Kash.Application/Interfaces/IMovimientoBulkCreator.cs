@@ -3,7 +3,10 @@ using SergioIzq.Application.Kernel.Interfaces;
 
 namespace Kash.Application.Interfaces;
 
-/// <summary>Un movimiento a crear, con sus dependencias expresadas por nombre (se auto-crean si no existen).</summary>
+/// <summary>
+/// Un movimiento a crear, con sus dependencias expresadas por nombre (se auto-crean si no existen). Persona y
+/// cliente van por id porque solo los pasa quien ya los tiene (el cumplimiento de un programado).
+/// </summary>
 public sealed record MovimientoACrear(
     bool EsGasto,
     decimal Importe,
@@ -13,7 +16,9 @@ public sealed record MovimientoACrear(
     string ConceptoNombre,
     string CuentaNombre,
     string FormaPagoNombre,
-    string? ProveedorNombre);
+    string? ProveedorNombre,
+    Guid? PersonaId = null,
+    Guid? ClienteId = null);
 
 /// <summary>Resultado de una creación en bloque: cuántos se crearon, cuántos fallaron y por qué.</summary>
 public sealed record BulkCreateResult(
