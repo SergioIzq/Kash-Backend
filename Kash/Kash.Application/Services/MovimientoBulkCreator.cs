@@ -128,7 +128,9 @@ public sealed class MovimientoBulkCreator : IMovimientoBulkCreator
                     conceptoId,
                     cuentaId,
                     formaPagoId,
-                    proveedorId));
+                    proveedorId,
+                    mov.PersonaId,
+                    mov.EsGasto ? null : mov.ClienteId));
 
                 var acumulado = saldoPorCuenta.GetValueOrDefault(cuentaId);
                 if (mov.EsGasto)
@@ -176,7 +178,7 @@ public sealed class MovimientoBulkCreator : IMovimientoBulkCreator
                     p.Importe, p.Fecha,
                     ConceptoId.Create(p.ConceptoId).Value,
                     p.ProveedorId.HasValue ? ProveedorId.Create(p.ProveedorId.Value).Value : null,
-                    null,
+                    p.PersonaId.HasValue ? PersonaId.Create(p.PersonaId.Value).Value : null,
                     CuentaId.Create(p.CuentaId).Value,
                     FormaPagoId.Create(p.FormaPagoId).Value,
                     usuarioIdVO,
@@ -193,8 +195,8 @@ public sealed class MovimientoBulkCreator : IMovimientoBulkCreator
                 var ingreso = Ingreso.Create(
                     p.Importe, p.Fecha,
                     ConceptoId.Create(p.ConceptoId).Value,
-                    null,
-                    null,
+                    p.ClienteId.HasValue ? ClienteId.Create(p.ClienteId.Value).Value : null,
+                    p.PersonaId.HasValue ? PersonaId.Create(p.PersonaId.Value).Value : null,
                     CuentaId.Create(p.CuentaId).Value,
                     FormaPagoId.Create(p.FormaPagoId).Value,
                     usuarioIdVO,
@@ -267,5 +269,7 @@ public sealed class MovimientoBulkCreator : IMovimientoBulkCreator
         Guid ConceptoId,
         Guid CuentaId,
         Guid FormaPagoId,
-        Guid? ProveedorId);
+        Guid? ProveedorId,
+        Guid? PersonaId,
+        Guid? ClienteId);
 }

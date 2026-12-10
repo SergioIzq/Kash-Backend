@@ -170,7 +170,7 @@ public sealed class CreateGastoProgramadoCommandHandler
         var hangfireJobId = (string)dependencies["HangfireJobId"];
 
         // Creación de la entidad programada
-        return GastoProgramado.Create(
+        var entidad = GastoProgramado.Create(
             importe,
             command.FechaEjecucion!.Value,
             conceptoId,
@@ -183,6 +183,12 @@ public sealed class CreateGastoProgramadoCommandHandler
             hangfireJobId,
             descripcion
         );
+
+        var importeVariable = entidad.ConfigurarImporte(command.ImporteVariable, command.MargenImporte);
+        if (importeVariable.IsFailure)
+            throw new InvalidOperationException(importeVariable.Error.Message);
+
+        return entidad;
     }
 
     /// <summary>

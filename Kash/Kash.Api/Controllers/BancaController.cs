@@ -132,6 +132,16 @@ public class BancaController : AbsController
     public async Task<IActionResult> EmparejarPendientes(CancellationToken ct)
         => RequireCurrentUserId(out var u) ?? Responder(await _banca.EmparejarPendientesAsync(u, ct));
 
+    /// <summary>Confirma que el pendiente es la ocurrencia de un programado sugerida en la bandeja.</summary>
+    [HttpPost("pendientes/{id:guid}/programado")]
+    public async Task<IActionResult> ConfirmarProgramado(Guid id, [FromBody] ConfirmarProgramadoRequest request, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.ConfirmarProgramadoAsync(u, id, request.Tipo, request.ProgramadoId, request.FechaPrevista, ct));
+
+    /// <summary>El pendiente no es ninguno de los programados sugeridos: sigue el flujo normal y no se vuelve a sugerir.</summary>
+    [HttpPost("pendientes/{id:guid}/rechazar-programado")]
+    public async Task<IActionResult> RechazarProgramado(Guid id, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.RechazarProgramadoAsync(u, id, ct));
+
     /// <summary>Acepta un pendiente suelto como traspaso con otra cuenta tuya (p. ej. una sin banco vinculado).</summary>
     [HttpPost("pendientes/{id:guid}/traspaso")]
     public async Task<IActionResult> ConfirmarTraspasoUnLado(Guid id, [FromBody] TraspasoUnLadoRequest request, CancellationToken ct)
@@ -189,6 +199,7 @@ public sealed record ConfirmarPendientesRequest(List<MovimientoBancoConfirmar>? 
 public sealed record DescartarPendientesRequest(List<Guid>? Ids);
 public sealed record ConfirmarTraspasoRequest(Guid GastoId, Guid IngresoId);
 public sealed record AutoAceptarRequest(bool Activo);
+public sealed record ConfirmarProgramadoRequest(string Tipo, Guid ProgramadoId, DateTime FechaPrevista);
 /// <param name="OtroLadoIncluido">El saldo de la otra cuenta ya refleja este dinero: no se le suma ni resta.</param>
 public sealed record TraspasoUnLadoRequest(Guid CuentaKashId, bool OtroLadoIncluido = false);
 public sealed record ConvertirEnTraspasoRequest(string Tipo, Guid MovimientoId, Guid CuentaKashId, bool OtroLadoIncluido = false);

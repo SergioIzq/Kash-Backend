@@ -11,6 +11,9 @@ namespace Kash.Application.Features.GastosProgramados.Commands;
 public sealed record CreateGastoProgramadoCommand : AbsCreateCommand<GastoProgramado, GastoProgramadoId>
 {
     public required decimal Importe { get; init; }
+    /// <summary>En una cuenta vinculada al banco, el cargo real puede variar hasta <see cref="MargenImporte"/> %.</summary>
+    public bool ImporteVariable { get; init; }
+    public decimal? MargenImporte { get; init; }
     public required string Frecuencia { get; init; }
     public required DateTime? FechaEjecucion { get; init; }
     public string? Descripcion { get; init; }

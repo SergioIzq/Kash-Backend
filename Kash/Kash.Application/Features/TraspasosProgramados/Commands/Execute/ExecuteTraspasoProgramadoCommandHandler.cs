@@ -1,4 +1,6 @@
 ﻿using Kash.Application.Features.Traspasos.Commands;
+using Kash.Application.Interfaces;
+using Kash.Application.Features.Programados;
 using Kash.Domain;
 using SergioIzq.Application.Kernel.Messaging;
 using SergioIzq.Application.Kernel.Services;
@@ -20,6 +22,7 @@ public sealed class ExecuteTraspasoProgramadoCommandHandler : ICommandHandler<Ex
     private readonly IReadRepository<TraspasoProgramado, TraspasoProgramadoDto, TraspasoProgramadoId> _traspasoProgramadoReadRepository;
     private readonly IReadRepository<Usuario, UsuarioDto, UsuarioId> _usuarioReadRepository;
     private readonly IMediator _mediator;
+    private readonly IOcurrenciasProgramadoService _ocurrencias;
     private readonly IEmailService _emailService;
     private readonly ILogger<ExecuteTraspasoProgramadoCommandHandler> _logger;
 
@@ -27,12 +30,14 @@ public sealed class ExecuteTraspasoProgramadoCommandHandler : ICommandHandler<Ex
         IReadRepository<TraspasoProgramado, TraspasoProgramadoDto, TraspasoProgramadoId> traspasoProgramadoReadRepository,
         IReadRepository<Usuario, UsuarioDto, UsuarioId> usuarioReadRepository,
         IMediator mediator,
+        IOcurrenciasProgramadoService ocurrencias,
         IEmailService emailService,
         ILogger<ExecuteTraspasoProgramadoCommandHandler> logger)
     {
         _traspasoProgramadoReadRepository = traspasoProgramadoReadRepository;
         _usuarioReadRepository = usuarioReadRepository;
         _mediator = mediator;
+        _ocurrencias = ocurrencias;
         _emailService = emailService;
         _logger = logger;
     }
@@ -68,6 +73,16 @@ public sealed class ExecuteTraspasoProgramadoCommandHandler : ICommandHandler<Ex
                 return Result.Success();
             }
 
+            // Cuenta vinculada al banco con conexión sana: no se crea, se espera el movimiento del banco.
+            var ejecucion = await _ocurrencias.DecidirEjecucionAsync(TipoProgramado.Traspaso, traspasoProgramado.Id, traspasoProgramado.UsuarioId,
+                traspasoProgramado.Frecuencia, traspasoProgramado.FechaEjecucion, [traspasoProgramado.CuentaOrigenId, traspasoProgramado.CuentaDestinoId], request.FechaPrevista, cancellationToken);
+            if (ejecucion.Decision != DecisionEjecucion.Crear)
+            {
+                _logger.LogInformation("TraspasoProgramado {Id}: ocurrencia del {Fecha:yyyy-MM-dd} {Decision}, no se crea",
+                    request.TraspasoProgramadoId, ejecucion.FechaPrevista, ejecucion.Decision);
+                return Result.Success();
+            }
+
             // 2. Crear el traspaso real
             var createTraspasoCommand = new CreateTraspasoCommand
             {
@@ -84,6 +99,9 @@ public sealed class ExecuteTraspasoProgramadoCommandHandler : ICommandHandler<Ex
             if (result.IsSuccess)
             {
                 creado = true;
+                if (ejecucion.CuentaVinculada)
+                    await _ocurrencias.RegistrarCreadaAsync(TipoProgramado.Traspaso, traspasoProgramado.Id, traspasoProgramado.UsuarioId,
+                        traspasoProgramado.Frecuencia, ejecucion!.FechaPrevista, result.Value, cancellationToken);
                 if (_logger.IsEnabled(LogLevel.Information))
                 {
                     _logger.LogInformation("Traspaso creado exitosamente desde TraspasoProgramado {TraspasoProgramadoId}", request.TraspasoProgramadoId);

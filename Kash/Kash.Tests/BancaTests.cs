@@ -2,6 +2,7 @@ using Kash.Domain.Errors;
 using System.Security.Cryptography;
 using Hangfire;
 using Kash.Application.Features.Banca;
+using Kash.Application.Features.Programados;
 using Kash.Application.Features.Movimientos.Commands.Preview;
 using Kash.Application.Interfaces;
 using Kash.Application.Interfaces.Repositories;
@@ -18,6 +19,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SergioIzq.Application.Kernel.Interfaces;
+using SergioIzq.Application.Kernel.Services;
 using SergioIzq.Infrastructure.Kernel.DependencyInjection;
 using SergioIzq.Infrastructure.Kernel.Persistence;
 using Xunit;
@@ -37,6 +39,7 @@ public sealed class BancaTests : IAsyncLifetime
     private readonly BackgroundJobFalso _backgroundJobs = new();
     private readonly ReglasFalsas _reglas = new();
     private readonly PushFalso _push = new();
+    private readonly IEmailService _emails = SaldoYProgramadosTests.Falso<IEmailService>.Con(_ => null);
     private ServiceProvider _sp = null!;
 
     public async Task InitializeAsync()
@@ -60,6 +63,8 @@ public sealed class BancaTests : IAsyncLifetime
         services.AddSingleton<IMovimientoDuplicadoChecker, SinDuplicados>();
         services.AddSingleton<IReglaCategorizacionReadRepository>(_reglas);
         services.AddSingleton<IPushService>(_push);
+        services.AddSingleton<IEmailService>(_emails);
+        services.AddScoped<IOcurrenciasProgramadoService, OcurrenciasProgramadoService>();
         services.AddScoped<IClasificadorMovimientos, ClasificadorMovimientosService>();
         services.AddScoped<PropuestaMovimientos>();
         services.AddScoped<IUserContext>(_ => new UsuarioFijo(Usuario));
@@ -405,6 +410,172 @@ public sealed class BancaTests : IAsyncLifetime
 
         Assert.Empty(_creador.Creados);
         Assert.Equal(2, (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Count);
+    }
+
+    // ---------- Programados esperados ----------
+
+    [Fact]
+    public async Task Un_programado_que_encaja_seguro_se_cumple_con_el_banco_sin_auto_aceptar()
+    {
+        Guid programado = default;
+        await ConectarYVincular(prepararCuenta: async cuenta => programado = await CrearGastoProgramado(cuenta, 23.45m, DateTime.Today));
+
+        var creado = Assert.Single(_creador.Creados);
+        Assert.Equal((23.45m, DateTime.Today, "Supermercado", "Comida", "Mi cuenta", "Tarjeta"),
+            (creado.Importe, creado.Fecha, creado.ConceptoNombre, creado.CategoriaNombre, creado.CuentaNombre, creado.FormaPagoNombre));
+        Assert.Equal(["NOMINA EMPRESA"], (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Select(p => p.Descripcion));
+        Assert.Equal("COMPRA MERCADONA", Assert.Single((await Banca(s => s.GetAutomaticosAsync(Usuario))).Value).Descripcion);
+        Assert.Contains(_push.Enviadas, e => e.Notificacion.Titulo == "Recibo recibido");
+
+        var (ocurrencia, huella) = await OcurrenciaYHuella(programado);
+        Assert.Equal((ProgramadoOcurrenciaRecord.EstadoCumplida, "COMPRA MERCADONA"), (ocurrencia!.Estado, huella));
+
+        // El programado ya no crea nada al ejecutarse ese día.
+        var cuenta = await CuentaKashVinculada();
+        var decision = await Ocurrencias(s => s.DecidirEjecucionAsync(TipoProgramado.Gasto, programado, Usuario, "Mensual", DateTime.Today, [cuenta], null));
+        Assert.Equal(DecisionEjecucion.Hecha, decision.Decision);
+    }
+
+    [Fact]
+    public async Task Dos_programados_iguales_se_preguntan_y_al_confirmar_se_aprende_la_huella()
+    {
+        Guid netflix = default, spotify = default;
+        await ConectarYVincular(prepararCuenta: async cuenta =>
+        {
+            netflix = await CrearGastoProgramado(cuenta, 23.45m, DateTime.Today, "Netflix");
+            spotify = await CrearGastoProgramado(cuenta, 23.45m, DateTime.Today.AddDays(1), "Spotify");
+        });
+
+        Assert.Empty(_creador.Creados);
+        var pendiente = (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion == "COMPRA MERCADONA");
+        Assert.Equal(new[] { netflix, spotify }.Order(), pendiente.ProgramadosCandidatos!.Select(c => c.ProgramadoId).Order());
+
+        var candidato = pendiente.ProgramadosCandidatos!.Single(c => c.ProgramadoId == spotify);
+        Assert.True((await Banca(s => s.ConfirmarProgramadoAsync(Usuario, Guid.Parse(pendiente.Id), TipoProgramado.Gasto, spotify, candidato.FechaPrevista))).IsSuccess);
+
+        Assert.Equal("Spotify", Assert.Single(_creador.Creados).ConceptoNombre);
+        Assert.Equal("COMPRA MERCADONA", (await OcurrenciaYHuella(spotify)).Huella);
+        Assert.Null((await OcurrenciaYHuella(netflix)).Huella);
+        // Ya no se puede confirmar otra vez.
+        Assert.True((await Banca(s => s.ConfirmarProgramadoAsync(Usuario, Guid.Parse(pendiente.Id), TipoProgramado.Gasto, spotify, candidato.FechaPrevista))).IsFailure);
+    }
+
+    [Fact]
+    public async Task Con_un_programado_candidato_la_regla_no_lo_acepta_sola_y_rechazarlo_lo_devuelve_al_flujo_normal()
+    {
+        _reglas.Reglas.Add(new ReglaCategorizacionDto { Id = Guid.NewGuid(), Patron = "mercadona", Tipo = "gasto", CategoriaNombre = "Alimentación", Activo = true });
+        await ConectarYVincular(prepararCuenta: async cuenta =>
+        {
+            Assert.True((await Banca(s => s.SetAutoAceptarAsync(Usuario, true))).IsSuccess);
+            await CrearGastoProgramado(cuenta, 25m, DateTime.Today, margen: 20); // importe variable sin huella: dudoso
+        });
+
+        Assert.Empty(_creador.Creados);
+        var pendiente = (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion == "COMPRA MERCADONA");
+        Assert.Single(pendiente.ProgramadosCandidatos!);
+
+        Assert.True((await Banca(s => s.RechazarProgramadoAsync(Usuario, Guid.Parse(pendiente.Id)))).IsSuccess);
+        Assert.Null((await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion == "COMPRA MERCADONA").ProgramadosCandidatos);
+    }
+
+    [Fact]
+    public async Task Una_ocurrencia_pasada_sin_registrar_no_se_cumple_porque_ya_la_creo_el_programado()
+    {
+        await ConectarYVincular(prepararCuenta: async cuenta => await CrearGastoProgramado(cuenta, 23.45m, DateTime.Today.AddDays(-2)));
+
+        Assert.Empty(_creador.Creados);
+        Assert.Null((await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion == "COMPRA MERCADONA").ProgramadosCandidatos);
+    }
+
+    [Fact]
+    public async Task Deshacer_un_encaje_vuelve_a_esperar_la_ocurrencia_y_deja_la_sugerencia()
+    {
+        Guid programado = default;
+        await ConectarYVincular(prepararCuenta: async cuenta => programado = await CrearGastoProgramado(cuenta, 23.45m, DateTime.Today));
+        var automatico = Assert.Single((await Banca(s => s.GetAutomaticosAsync(Usuario))).Value);
+
+        Assert.True((await Banca(s => s.DeshacerAutomaticoAsync(Usuario, automatico.Id))).IsSuccess);
+
+        Assert.Equal(ProgramadoOcurrenciaRecord.EstadoEsperada, (await OcurrenciaYHuella(programado)).Ocurrencia!.Estado);
+        var pendiente = (await Banca(s => s.GetPendientesAsync(Usuario))).Value.Single(p => p.Descripcion == "COMPRA MERCADONA");
+        Assert.Equal(programado, Assert.Single(pendiente.ProgramadosCandidatos!).ProgramadoId);
+        Assert.Empty((await Banca(s => s.EmparejarPendientesAsync(Usuario))).Value); // deshecho: ya no se cumple solo
+    }
+
+    [Fact]
+    public async Task Al_ejecutar_espera_con_conexion_sana_y_crea_con_la_conexion_caducada()
+    {
+        var (conexionId, _) = await ConectarYVincular();
+        var cuenta = await CuentaKashVinculada();
+        var programado = Guid.NewGuid();
+
+        var espera = await Ocurrencias(s => s.DecidirEjecucionAsync(TipoProgramado.Gasto, programado, Usuario, "Mensual", DateTime.Today.AddDays(5), [cuenta], null));
+        Assert.Equal((DecisionEjecucion.Esperar, DateTime.Today.AddDays(5)), (espera.Decision, espera.FechaPrevista));
+        Assert.Equal(DecisionEjecucion.Esperar, (await Ocurrencias(s => s.DecidirEjecucionAsync(TipoProgramado.Gasto, programado, Usuario, "Mensual", DateTime.Today.AddDays(5), [cuenta], null))).Decision);
+
+        await using (var scope = _sp.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<KashDbContext>().BancaConexiones.Where(c => c.Id == conexionId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.Caducada, true));
+        var crea = await Ocurrencias(s => s.DecidirEjecucionAsync(TipoProgramado.Gasto, Guid.NewGuid(), Usuario, "Mensual", DateTime.Today, [cuenta], null));
+        Assert.Equal((DecisionEjecucion.Crear, true), (crea.Decision, crea.CuentaVinculada));
+
+        var sinBanco = await Ocurrencias(s => s.DecidirEjecucionAsync(TipoProgramado.Gasto, Guid.NewGuid(), Usuario, "Mensual", DateTime.Today, [Guid.NewGuid()], null));
+        Assert.Equal((DecisionEjecucion.Crear, false), (sinBanco.Decision, sinBanco.CuentaVinculada));
+    }
+
+    [Fact]
+    public async Task Una_esperada_que_no_llega_vence_y_avisa_sin_crear_nada()
+    {
+        Guid programado = default;
+        await ConectarYVincular(prepararCuenta: async cuenta => programado = await CrearGastoProgramado(cuenta, 99m, DateTime.Today.AddDays(-10)));
+        var cuenta = await CuentaKashVinculada();
+        Assert.Equal(DecisionEjecucion.Esperar, (await Ocurrencias(s =>
+            s.DecidirEjecucionAsync(TipoProgramado.Gasto, programado, Usuario, "Mensual", DateTime.Today.AddDays(-10), [cuenta], DateTime.Today.AddDays(-10)))).Decision);
+
+        await Ocurrencias(s => s.ProcesarVencidasAsync());
+
+        Assert.Equal(ProgramadoOcurrenciaRecord.EstadoVencida, (await OcurrenciaYHuella(programado)).Ocurrencia!.Estado);
+        Assert.Contains(_push.Enviadas, e => e.Notificacion.Titulo == "Recibo vencido");
+        Assert.Empty(_creador.Creados);
+    }
+
+    private async Task<T> Ocurrencias<T>(Func<IOcurrenciasProgramadoService, Task<T>> accion)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        return await accion(scope.ServiceProvider.GetRequiredService<IOcurrenciasProgramadoService>());
+    }
+
+    private async Task Ocurrencias(Func<IOcurrenciasProgramadoService, Task> accion)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        await accion(scope.ServiceProvider.GetRequiredService<IOcurrenciasProgramadoService>());
+    }
+
+    /// <summary>Gasto programado mensual («Comida» / concepto, pagado con «Tarjeta»); con margen, de importe variable.</summary>
+    private async Task<Guid> CrearGastoProgramado(Guid cuentaKash, decimal importe, DateTime fecha, string concepto = "Supermercado", decimal? margen = null)
+    {
+        var categoria = await CrearCategoria("Comida");
+        var conceptoId = await CrearConcepto(concepto, categoria);
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        var formaPago = FormaPago.Create(Nombre.CreateFromDatabase("Tarjeta"), UsuarioId.CreateFromDatabase(Usuario));
+        var programado = GastoProgramado.Create(Cantidad.CreateFromDatabase(importe), fecha, ConceptoId.CreateFromDatabase(conceptoId), null,
+            Frecuencia.CreateFromDatabase("Mensual"), null, CuentaId.CreateFromDatabase(cuentaKash), formaPago.Id,
+            UsuarioId.CreateFromDatabase(Usuario), Guid.NewGuid().ToString());
+        Assert.True(programado.ConfigurarImporte(margen is not null, margen).IsSuccess);
+        programado.ClearDomainEvents();
+        db.AddRange(formaPago, programado);
+        await db.SaveChangesAsync();
+        return programado.Id.Value;
+    }
+
+    private async Task<(ProgramadoOcurrenciaRecord? Ocurrencia, string? Huella)> OcurrenciaYHuella(Guid gastoProgramado)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        var id = GastoProgramadoId.CreateFromDatabase(gastoProgramado);
+        return (await db.ProgramadoOcurrencias.AsNoTracking().FirstOrDefaultAsync(o => o.ProgramadoId == gastoProgramado),
+            await db.Set<GastoProgramado>().AsNoTracking().Where(g => g.Id == id).Select(g => g.Huella).FirstOrDefaultAsync());
     }
 
     // ---------- Confirmado por el banco ----------

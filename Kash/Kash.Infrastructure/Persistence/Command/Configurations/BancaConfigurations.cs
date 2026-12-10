@@ -106,6 +106,7 @@ public sealed class BancaMovimientoConfiguration : IEntityTypeConfiguration<Banc
         b.Property(r => r.Mcc).HasColumnName("mcc").HasMaxLength(4);
         b.Property(r => r.CategoriaNombre).HasColumnName("categoria_nombre").HasMaxLength(200);
         b.Property(r => r.ConceptoNombre).HasColumnName("concepto_nombre").HasMaxLength(200);
+        b.Property(r => r.SinEncaje).HasColumnName("sin_encaje").HasDefaultValue(false);
         // Duplicados exactos: el mismo movimiento del banco no entra dos veces en la misma cuenta.
         b.HasIndex(r => new { r.CuentaBancoId, r.ClaveExterna }).IsUnique().HasDatabaseName("ux_banca_movimientos_cuenta_clave");
         b.HasIndex(r => new { r.UsuarioId, r.Estado }).HasDatabaseName("idx_banca_movimientos_usuario_estado");

@@ -174,6 +174,9 @@ public sealed class SaldoYProgramadosTests : IAsyncLifetime
             Falso<IReadRepository<GastoProgramado, GastoProgramadoDto, GastoProgramadoId>>.Con(_ => programado),
             Falso<IReadRepository<Usuario, UsuarioDto, UsuarioId>>.Con(_ => null),
             Falso<IMediator>.Con(_ => alCrear),
+            // Cuenta sin banco: se crea como siempre.
+            Falso<IOcurrenciasProgramadoService>.Con(m => m.Name == nameof(IOcurrenciasProgramadoService.DecidirEjecucionAsync)
+                ? new EjecucionProgramado(DecisionEjecucion.Crear, DateTime.Today, false) : null),
             Falso<IEmailService>.Con(_ => null),
             Falso<IPushService>.Con(_ => pushFalla ? throw new HttpRequestException("push caído") : 1),
             NullLogger<ExecuteGastoProgramadoCommandHandler>.Instance);

@@ -199,6 +199,8 @@ try
     jobs.AddOrUpdate<IAvisosPushService>("push-presupuestos", s => s.RevisarPresupuestosAsync(CancellationToken.None), "15 * * * *", horaEspana);
     jobs.AddOrUpdate<IAvisosPushService>("push-programados-manana", s => s.AvisarProgramadosDeMananaAsync(CancellationToken.None), "0 19 * * *", horaEspana);
     jobs.AddOrUpdate<IAvisosPushService>("push-resumen-mensual", s => s.EnviarResumenMensualAsync(CancellationToken.None), "0 9 1 * *", horaEspana);
+    // Programados esperados del banco cuya ventana pasó: vencida y aviso (o se crean si la conexión ya no está sana).
+    jobs.AddOrUpdate<IOcurrenciasProgramadoService>("programados-vencidos", s => s.ProcesarVencidasAsync(CancellationToken.None), "0 8 * * *", horaEspana);
 
     app.UseForwardedHeaders();
     app.UseSerilogRequestLogging();

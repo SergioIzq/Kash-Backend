@@ -9,6 +9,9 @@ public sealed record CreateTraspasoProgramadoCommand : AbsCreateCommand<Traspaso
     public required Guid CuentaOrigenId { get; init; }
     public required Guid CuentaDestinoId { get; init; }
     public required decimal Importe { get; init; }
+    /// <summary>En una cuenta vinculada al banco, el cargo real puede variar hasta <see cref="MargenImporte"/> %.</summary>
+    public bool ImporteVariable { get; init; }
+    public decimal? MargenImporte { get; init; }
     public required DateTime FechaEjecucion { get; init; }
     public required string Frecuencia { get; init; }
     public required Guid UsuarioId { get; init; }

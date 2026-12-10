@@ -74,6 +74,8 @@ public sealed class ProgramadoCuentaFila
     public string Concepto { get; init; } = string.Empty;
     /// <summary>Solo gastos: categoría del concepto (las inversiones no cuentan como gasto variable).</summary>
     public string CategoriaNombre { get; init; } = string.Empty;
+    /// <summary>Fechas (yyyy-MM-dd, separadas por comas) de ocurrencias ya cumplidas por el banco: no se proyectan.</summary>
+    public string? Cumplidas { get; init; }
 }
 
 public sealed class GastoConceptoFila

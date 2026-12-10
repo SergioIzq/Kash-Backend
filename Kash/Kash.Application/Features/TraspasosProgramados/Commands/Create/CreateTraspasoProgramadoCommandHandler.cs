@@ -98,7 +98,7 @@ public sealed class CreateTraspasoProgramadoCommandHandler
         var hangfireJobId = (string)dependencies!["HangfireJobId"];
 
         // Creación de la entidad
-        return TraspasoProgramado.Create(
+        var entidad = TraspasoProgramado.Create(
             cuentaOrigenId,
             cuentaDestinoId,
             importe,
@@ -108,6 +108,12 @@ public sealed class CreateTraspasoProgramadoCommandHandler
             hangfireJobId,
             descripcion
         ).Value;
+
+        var importeVariable = entidad.ConfigurarImporte(command.ImporteVariable, command.MargenImporte);
+        if (importeVariable.IsFailure)
+            throw new InvalidOperationException(importeVariable.Error.Message);
+
+        return entidad;
     }
 }
 

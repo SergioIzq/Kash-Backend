@@ -53,6 +53,11 @@ namespace Kash.Infrastructure.Persistence.Command.Configurations.Configurations
             .HasColumnName("activo")
           .IsRequired();
 
+            // Importe variable y huella del banco (cuentas vinculadas)
+            builder.Property(e => e.ImporteVariable).HasColumnName("importe_variable").IsRequired().HasDefaultValue(false);
+            builder.Property(e => e.MargenImporte).HasColumnName("margen_importe").HasColumnType("decimal(5,2)");
+            builder.Property(e => e.Huella).HasColumnName("huella").HasColumnType("varchar(200)");
+
             builder.Property(e => e.HangfireJobId)
                 .HasColumnName("hangfire_job_id")
                 .HasColumnType("varchar")

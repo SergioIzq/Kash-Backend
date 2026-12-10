@@ -12,6 +12,9 @@ namespace Kash.Application.Features.IngresosProgramados.Commands;
 public sealed record UpdateIngresoProgramadoCommand : AbsUpdateCommand<IngresoProgramado, IngresoProgramadoId, IngresoProgramadoDto>
 {
     public required decimal Importe { get; init; }
+    /// <summary>En una cuenta vinculada al banco, el cargo real puede variar hasta <see cref="MargenImporte"/> %.</summary>
+    public bool ImporteVariable { get; init; }
+    public decimal? MargenImporte { get; init; }
     /// <summary>% anual para cuentas remuneradas; null = importe fijo.</summary>
     public decimal? InteresAnual { get; init; }
     public required string Frecuencia { get; init; }
