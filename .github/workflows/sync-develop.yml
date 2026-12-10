@@ -1,0 +1,60 @@
+name: Sincronizar develop con main
+
+# Cada paso a producción (PR develop → main) deja en main un merge commit que develop no tiene.
+# Este workflow lo trae de vuelta a develop para que las dos ramas no diverjan. El CI solo corre en
+# main, así que develop no tiene checks obligatorios y el workflow corre con cada push a main.
+#
+# develop está protegida por el ruleset `proteger-develop` (solo por PR), así que no se hace push
+# directo: se abre la PR main → develop y se fusiona con merge commit. Si la fusión no es posible
+# (conflictos o una regla), la PR queda abierta para hacerlo a mano.
+#
+# Requiere en Settings > Actions > General: «Allow GitHub Actions to create and approve pull requests».
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-develop
+  cancel-in-progress: false
+
+jobs:
+  sync-develop:
+    name: Traer main a develop
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Comprobar si main va por delante de develop
+        id: diff
+        run: |
+          ahead=$(gh api "repos/$REPO/compare/develop...main" --jq .ahead_by)
+          echo "main lleva $ahead commit(s) que develop no tiene"
+          echo "ahead=$ahead" >> "$GITHUB_OUTPUT"
+
+      - name: Abrir la PR main → develop (o reutilizar la abierta)
+        id: pr
+        if: steps.diff.outputs.ahead != '0'
+        run: |
+          number=$(gh pr list --repo "$REPO" --base develop --head main --state open --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            url=$(gh pr create --repo "$REPO" --base develop --head main \
+              --title "Sincroniza develop con main tras el paso a producción" \
+              --body "Trae a \`develop\` el merge commit del último paso a producción para que \`develop\` y \`main\` no diverjan. Abierta por el workflow «Sincronizar develop con main».")
+            number=${url##*/}
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: Fusionar la PR
+        if: steps.diff.outputs.ahead != '0'
+        run: |
+          if gh pr merge "${{ steps.pr.outputs.number }}" --repo "$REPO" --merge; then
+            echo "develop sincronizada con main (PR #${{ steps.pr.outputs.number }})"
+          else
+            echo "::warning::No se pudo fusionar la PR #${{ steps.pr.outputs.number }} (conflictos o reglas de develop). Revísala y fusiónala a mano."
+          fi
