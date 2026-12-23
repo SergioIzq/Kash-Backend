@@ -1,5 +1,6 @@
 using Kash.Application.Features.Papelera;
 using Kash.Domain;
+using Kash.Shared.Domain.ValueObjects.Ids;
 
 namespace Kash.Application.Interfaces;
 
@@ -21,4 +22,10 @@ public interface IPapeleraService
     /// Devuelve cuántos movimientos se purgaron. Lo ejecuta un job diario de Hangfire.
     /// </summary>
     Task<int> PurgarAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Borra físicamente todos los movimientos de la papelera que usan la cuenta (en los traspasos, como origen o
+    /// destino), sin esperar a la ventana. Quien llama ya ha comprobado que la cuenta es del usuario.
+    /// </summary>
+    Task<int> PurgarCuentaAsync(CuentaId cuentaId, CancellationToken cancellationToken = default);
 }

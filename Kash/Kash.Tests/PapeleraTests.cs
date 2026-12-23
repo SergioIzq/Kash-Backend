@@ -1,4 +1,6 @@
+using Kash.Application.Features.Cuentas.Commands;
 using Kash.Application.Features.Gastos.Commands;
+using Kash.Application.Features.Ingresos.Commands;
 using Kash.Application.Features.Movimientos.Commands.Deshacer;
 using Kash.Application.Features.Papelera;
 using Kash.Application.Features.Traspasos.Commands;
@@ -213,7 +215,131 @@ public sealed class PapeleraTests : IAsyncLifetime
         Assert.Equal(esperado - 5, await Saldo(cuenta));
     }
 
+    // ---------- Eliminar una cuenta ----------
+
+    [Theory]
+    [InlineData("gasto", "Cuenta.ConMovimientos")]
+    [InlineData("ingreso", "Cuenta.ConMovimientos")]
+    [InlineData("traspaso enviado", "Cuenta.ConMovimientos")]
+    [InlineData("traspaso recibido", "Cuenta.ConMovimientos")]
+    [InlineData("gasto programado inactivo", "Cuenta.ConProgramados")]
+    [InlineData("ingreso programado", "Cuenta.ConProgramados")]
+    [InlineData("traspaso programado enviado", "Cuenta.ConProgramados")]
+    [InlineData("traspaso programado recibido", "Cuenta.ConProgramados")]
+    [InlineData("banco", "Cuenta.VinculadaAlBanco")]
+    public async Task Una_cuenta_en_uso_da_409_y_conserva_todo_incluida_la_papelera(string uso, string codigo)
+    {
+        var cuenta = await CrearCuenta(100);
+        var otra = await CrearCuenta(100);
+        var enPapelera = await CrearGasto(cuenta, 5);
+        await CrearExtra(enPapelera, "ticket.jpg");
+        await Enviar(new DeleteGastoCommand(enPapelera));
+        await Insertar(Uso(uso, cuenta, otra));
+        var antes = await Filas();
+
+        var resultado = await Enviar(new DeleteCuentaCommand(cuenta.Value));
+
+        Assert.Equal((ErrorType.Conflict, codigo), (resultado.Error.Type, resultado.Error.Code));
+        Assert.Equal(antes, await Filas());
+        Assert.Empty(_ficheros.Borrados);
+    }
+
+    [Fact]
+    public async Task Eliminar_una_cuenta_se_lleva_su_papelera_y_conserva_la_de_otras()
+    {
+        var cuenta = await CrearCuenta(100);
+        var otra = await CrearCuenta(100);
+        var gasto = await CrearGasto(cuenta, 10);
+        var ingreso = (Ingreso)Uso("ingreso", cuenta, otra);
+        var enviado = (Traspaso)Uso("traspaso enviado", cuenta, otra);
+        var recibido = (Traspaso)Uso("traspaso recibido", cuenta, otra);
+        await Guardar(ingreso);
+        await Guardar(enviado);
+        await Guardar(recibido);
+        var gastoDeOtra = await CrearGasto(otra, 20);
+        await CrearExtra(gasto, "ticket-propio.jpg");
+        await CrearExtra(gastoDeOtra, "ticket-otra.jpg");
+        await Insertar(new BancaVerificadoRecord { MovimientoKashId = gasto, UsuarioId = Usuario, Fecha = DateTime.UtcNow });
+        await Insertar(new BancaVerificadoRecord { MovimientoKashId = gastoDeOtra, UsuarioId = Usuario, Fecha = DateTime.UtcNow });
+        await Insertar(new ObjetivoAhorroRecord { Id = Guid.NewGuid(), UsuarioId = Usuario, Nombre = "Viaje", ImporteObjetivo = 500, CuentaId = cuenta.Value });
+        await Enviar(new DeleteGastoCommand(gasto));
+        await Enviar(new DeleteIngresoCommand(ingreso.Id.Value));
+        await Enviar(new DeleteTraspasoCommand(enviado.Id.Value));
+        await Enviar(new DeleteTraspasoCommand(recibido.Id.Value));
+        await Enviar(new DeleteGastoCommand(gastoDeOtra));
+
+        var resultado = await Enviar(new DeleteCuentaCommand(cuenta.Value));
+
+        Assert.True(resultado.IsSuccess);
+        await using (var scope = _sp.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+            Assert.Equal(otra, (await db.Set<Cuenta>().SingleAsync()).Id);
+            Assert.Equal(gastoDeOtra, (await db.Set<Gasto>().IgnoreQueryFilters().SingleAsync()).Id.Value);
+            Assert.False(await db.Set<Ingreso>().IgnoreQueryFilters().AnyAsync());
+            Assert.False(await db.Set<Traspaso>().IgnoreQueryFilters().AnyAsync());
+            Assert.Equal(gastoDeOtra, (await db.MovimientosExtra.SingleAsync()).MovimientoId);
+            Assert.Equal(gastoDeOtra, (await db.BancaVerificados.SingleAsync()).MovimientoKashId);
+            Assert.Equal("Viaje", (await db.ObjetivosAhorro.SingleAsync()).Nombre);
+        }
+        Assert.Equal(["ticket-propio.jpg"], _ficheros.Borrados);
+        Assert.Equal(ErrorType.NotFound, (await Restaurar(TipoMovimiento.Gasto, gasto)).Error.Type);
+        Assert.True((await Restaurar(TipoMovimiento.Gasto, gastoDeOtra)).IsSuccess);
+    }
+
     // ---------- Helpers ----------
+
+    /// <summary>Algo que usa la cuenta, sin guardar.</summary>
+    private static object Uso(string uso, CuentaId cuenta, CuentaId otra)
+    {
+        var usuario = UsuarioId.CreateFromDatabase(Usuario);
+        var importe = Cantidad.CreateFromDatabase(10);
+        var concepto = ConceptoId.CreateFromDatabase(Guid.NewGuid());
+        var formaPago = FormaPagoId.CreateFromDatabase(Guid.NewGuid());
+        var mensual = Frecuencia.Create("MENSUAL").Value;
+        var fecha = DateTime.Today.AddDays(3);
+        switch (uso)
+        {
+            case "gasto": return Gasto.Create(importe, Hoy(), concepto, null, null, cuenta, formaPago, usuario, null);
+            case "ingreso": return Ingreso.Create(importe, Hoy(), concepto, null, null, cuenta, formaPago, usuario, null);
+            case "traspaso enviado": return Traspaso.Create(cuenta, otra, importe, Hoy(), usuario, null);
+            case "traspaso recibido": return Traspaso.Create(otra, cuenta, importe, Hoy(), usuario, null);
+            case "gasto programado inactivo":
+                var programado = GastoProgramado.Create(importe, fecha, concepto, null, mensual, null, cuenta, formaPago, usuario, "job");
+                programado.Desactivar();
+                return programado;
+            case "ingreso programado": return IngresoProgramado.Create(importe, fecha, concepto, null, mensual, null, cuenta, formaPago, "job", usuario);
+            case "traspaso programado enviado": return TraspasoProgramado.Create(cuenta, otra, importe, fecha, mensual, usuario, "job").Value;
+            case "traspaso programado recibido": return TraspasoProgramado.Create(otra, cuenta, importe, fecha, mensual, usuario, "job").Value;
+            case "banco": return new BancaCuentaRecord { Id = Guid.NewGuid(), ConexionId = Guid.NewGuid(), UsuarioId = Usuario, AccountUid = "uid", CuentaKashId = cuenta.Value };
+            default: throw new ArgumentOutOfRangeException(nameof(uso));
+        }
+    }
+
+    /// <summary>Directo por el contexto, sin eventos de dominio (los de los programados necesitan Hangfire).</summary>
+    private async Task Insertar(object fila)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        db.Add(fila);
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<string> Filas()
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KashDbContext>();
+        return string.Join(',',
+            await db.Set<Cuenta>().CountAsync(),
+            await db.Set<Gasto>().IgnoreQueryFilters().CountAsync(),
+            await db.Set<Ingreso>().CountAsync(),
+            await db.Set<Traspaso>().CountAsync(),
+            await db.Set<GastoProgramado>().CountAsync(),
+            await db.Set<IngresoProgramado>().CountAsync(),
+            await db.Set<TraspasoProgramado>().CountAsync(),
+            await db.BancaCuentas.CountAsync(),
+            await db.MovimientosExtra.CountAsync());
+    }
 
     private async Task<TResponse> Enviar<TResponse>(IRequest<TResponse> request)
     {

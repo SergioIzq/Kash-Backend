@@ -60,7 +60,7 @@ namespace Kash.Tests;
 
 /// <summary>
 /// Dos usuarios sobre el registro real de la API (AddApplication + AddInfrastructure): nadie lee, cambia, borra ni
-/// referencia lo del otro. Solo se sustituyen MySQL por SQLite en memoria, Hangfire y la sesión.
+/// referencia lo del otro. Solo se sustituyen MySQL por SQLite en memoria, Hangfire, los ficheros y la sesión.
 /// </summary>
 public sealed class PropiedadTests : IAsyncLifetime
 {
@@ -104,6 +104,7 @@ public sealed class PropiedadTests : IAsyncLifetime
         services.Replace(ServiceDescriptor.Singleton<IDbConnectionFactory>(new Fabrica(_cadena)));
         services.Replace(ServiceDescriptor.Singleton<IJobSchedulingService, SinHangfire>());
         services.AddSingleton<IRecurringJobManager, SinJobs>();
+        services.Replace(ServiceDescriptor.Singleton<IFileStorageService, SinFicheros>());
         services.Replace(ServiceDescriptor.Singleton<IUserContext>(_sesion));
         _sp = services.BuildServiceProvider();
 
@@ -133,8 +134,7 @@ public sealed class PropiedadTests : IAsyncLifetime
             (id, _) => new UpdateClienteCommand { Id = id, Nombre = Unico() }, id => new DeleteClienteCommand(id), (id, _) => new GetClienteByIdQuery(id)),
         ["Concepto"] = new("conceptos", r => new CreateConceptoCommand { Nombre = Unico(), CategoriaId = r.Categoria, UsuarioId = r.Usuario },
             (id, r) => new UpdateConceptoCommand { Id = id, Nombre = Unico(), CategoriaId = r.Categoria }, id => new DeleteConceptoCommand(id), (id, _) => new GetConceptoByIdQuery(id)),
-        // Con saldo 0: con otro saldo el borrado da 404 también a su dueño (change borrado-cuentas).
-        ["Cuenta"] = new("cuentas", r => new CreateCuentaCommand { Nombre = Unico(), Saldo = 0, UsuarioId = r.Usuario },
+        ["Cuenta"] = new("cuentas", r => new CreateCuentaCommand { Nombre = Unico(), Saldo = 100, UsuarioId = r.Usuario },
             (id, _) => new UpdateCuentaCommand { Id = id, Nombre = Unico() }, id => new DeleteCuentaCommand(id), (id, _) => new GetCuentaByIdQuery(id)),
         ["FormaPago"] = new("formas_pago", r => new CreateFormaPagoCommand { Nombre = Unico(), UsuarioId = r.Usuario },
             (id, _) => new UpdateFormaPagoCommand { Id = id, Nombre = Unico() }, id => new DeleteFormaPagoCommand(id), (id, _) => new GetFormaPagoByIdQuery(id)),
@@ -198,6 +198,10 @@ public sealed class PropiedadTests : IAsyncLifetime
         Bien(await Enviar(B, caso.Borrar(id)));
         Assert.NotEqual(editada, Fila(caso.Tabla, id));
     }
+
+    [Fact]
+    public async Task Eliminar_una_cuenta_inexistente_da_404()
+        => NoEncontrado(await Enviar(B, new DeleteCuentaCommand(Guid.NewGuid())));
 
     // ---------- Referencias ----------
 
@@ -575,6 +579,12 @@ public sealed class PropiedadTests : IAsyncLifetime
         public Task RemoveRecurringJobAsync(string jobId) => Task.CompletedTask;
         public Task UpdateRecurringJobAsync(string jobId, DateTime fecha, string cron, Expression<Func<Task>> metodo) => Task.CompletedTask;
         public bool JobExists(string jobId) => true;
+    }
+
+    private sealed class SinFicheros : IFileStorageService
+    {
+        public Task<string> SaveFileAsync(Stream fileStream, string fileName, string contentType, string containerName) => Task.FromResult(fileName);
+        public Task DeleteFileAsync(string? fileRoute, string containerName) => Task.CompletedTask;
     }
 
     private sealed class SinJobs : IRecurringJobManager

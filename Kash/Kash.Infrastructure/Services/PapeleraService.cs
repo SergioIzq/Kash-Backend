@@ -63,10 +63,26 @@ public sealed class PapeleraService : IPapeleraService
         // Lo que ya no se puede restaurar (el handler devuelve 409 con este mismo límite).
         var limite = DateTime.UtcNow - VentanaRestauracion;
 
-        var gastos = _context.Set<Gasto>().IgnoreQueryFilters().Where(g => g.DeletedAt < limite);
-        var ingresos = _context.Set<Ingreso>().IgnoreQueryFilters().Where(i => i.DeletedAt < limite);
-        var traspasos = _context.Set<Traspaso>().IgnoreQueryFilters().Where(t => t.DeletedAt < limite);
+        var purgados = await BorrarAsync(
+            _context.Set<Gasto>().IgnoreQueryFilters().Where(g => g.DeletedAt < limite),
+            _context.Set<Ingreso>().IgnoreQueryFilters().Where(i => i.DeletedAt < limite),
+            _context.Set<Traspaso>().IgnoreQueryFilters().Where(t => t.DeletedAt < limite),
+            cancellationToken);
 
+        _logger.LogInformation("Papelera purgada: {Total} movimientos eliminados antes de {Limite:u}", purgados, limite);
+        return purgados;
+    }
+
+    public Task<int> PurgarCuentaAsync(CuentaId cuentaId, CancellationToken cancellationToken = default)
+        => BorrarAsync(
+            _context.Set<Gasto>().IgnoreQueryFilters().Where(g => g.DeletedAt != null && g.CuentaId == cuentaId),
+            _context.Set<Ingreso>().IgnoreQueryFilters().Where(i => i.DeletedAt != null && i.CuentaId == cuentaId),
+            _context.Set<Traspaso>().IgnoreQueryFilters().Where(t => t.DeletedAt != null && (t.CuentaOrigenId == cuentaId || t.CuentaDestinoId == cuentaId)),
+            cancellationToken);
+
+    /// <summary>Borrado físico de los movimientos indicados, con sus datos extra, verificaciones y tickets.</summary>
+    private async Task<int> BorrarAsync(IQueryable<Gasto> gastos, IQueryable<Ingreso> ingresos, IQueryable<Traspaso> traspasos, CancellationToken cancellationToken)
+    {
         var gastoIds = (await gastos.Select(g => g.Id).ToListAsync(cancellationToken)).Select(id => id.Value).ToList();
         var ingresoIds = (await ingresos.Select(i => i.Id).ToListAsync(cancellationToken)).Select(id => id.Value).ToList();
 
@@ -74,12 +90,14 @@ public sealed class PapeleraService : IPapeleraService
         var extras = _context.MovimientosExtra.Where(e =>
             (e.Tipo == "gasto" && gastoIds.Contains(e.MovimientoId)) ||
             (e.Tipo == "ingreso" && ingresoIds.Contains(e.MovimientoId)));
+        var verificados = _context.BancaVerificados.Where(v => gastoIds.Contains(v.MovimientoKashId) || ingresoIds.Contains(v.MovimientoKashId));
         var adjuntos = await extras.Where(e => e.AdjuntoUrl != null).Select(e => e.AdjuntoUrl!).ToListAsync(cancellationToken);
 
         var purgados = await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
             await extras.ExecuteDeleteAsync(cancellationToken);
+            await verificados.ExecuteDeleteAsync(cancellationToken);
             var total = await gastos.ExecuteDeleteAsync(cancellationToken)
                 + await ingresos.ExecuteDeleteAsync(cancellationToken)
                 + await traspasos.ExecuteDeleteAsync(cancellationToken);
@@ -100,7 +118,6 @@ public sealed class PapeleraService : IPapeleraService
             }
         }
 
-        _logger.LogInformation("Papelera purgada: {Total} movimientos eliminados antes de {Limite:u}", purgados, limite);
         return purgados;
     }
 }
