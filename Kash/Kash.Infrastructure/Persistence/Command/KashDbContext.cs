@@ -38,6 +38,9 @@ public class KashDbContext : KernelDbContext
     // Avisos de la campana leídos o descartados (sincronizados entre dispositivos)
     public DbSet<NotificacionEstadoRecord> NotificacionesEstado => Set<NotificacionEstadoRecord>();
 
+    // Tokens de API personales
+    public DbSet<ApiTokenRecord> ApiTokens => Set<ApiTokenRecord>();
+
     protected override Assembly DomainAssembly => typeof(Gasto).Assembly;
 
     /// <summary>
