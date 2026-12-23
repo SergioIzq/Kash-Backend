@@ -138,9 +138,8 @@ public sealed class PropiedadTests : IAsyncLifetime
             (id, _) => new UpdateCuentaCommand { Id = id, Nombre = Unico() }, id => new DeleteCuentaCommand(id), (id, _) => new GetCuentaByIdQuery(id)),
         ["FormaPago"] = new("formas_pago", r => new CreateFormaPagoCommand { Nombre = Unico(), UsuarioId = r.Usuario },
             (id, _) => new UpdateFormaPagoCommand { Id = id, Nombre = Unico() }, id => new DeleteFormaPagoCommand(id), (id, _) => new GetFormaPagoByIdQuery(id)),
-        // Sin lectura: GetPersonaByIdQuery no tiene handler y falla también para su dueño.
         ["Persona"] = new("personas", r => new CreatePersonaCommand { Nombre = Unico(), UsuarioId = r.Usuario },
-            (id, _) => new UpdatePersonaCommand { Id = id, Nombre = Unico() }, id => new DeletePersonaCommand(id), null),
+            (id, _) => new UpdatePersonaCommand { Id = id, Nombre = Unico() }, id => new DeletePersonaCommand(id), (id, _) => new GetPersonaByIdQuery(id)),
         ["Proveedor"] = new("proveedores", r => new CreateProveedorCommand { Nombre = Unico(), UsuarioId = r.Usuario },
             (id, _) => new UpdateProveedorCommand { Id = id, Nombre = Unico() }, id => new DeleteProveedorCommand(id), (id, _) => new GetProveedorByIdQuery(id)),
         ["Gasto"] = new("gastos", r => NuevoGasto(r), (id, r) => EditarGasto(id, r), id => new DeleteGastoCommand(id), (id, u) => new GetGastoByIdQuery(id) { UsuarioId = u }),
