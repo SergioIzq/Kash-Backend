@@ -48,6 +48,10 @@ public sealed class BancaService : IBancaService
     private const int DiasEmparejado = 3;
     private const int DiasSinConfirmar = 5;
     private const int DiasRevisionSinConfirmar = 60;
+    // Amplios porque aquí elige el usuario; el emparejado automático sigue siendo estricto.
+    private const int DiasCandidato = 15;
+    private const decimal MargenImporteCandidato = 0.20m;
+    private const int MaxCandidatos = 10;
     private const int DiasAutomaticosRecientes = 7;
     /// <summary>Veces que un comercio tiene que estar clasificado igual para proponer (o crear) su regla.</summary>
     private const int VecesParaRegla = 2;
@@ -1651,19 +1655,7 @@ public sealed class BancaService : IBancaService
             // Si el usuario ya lo había borrado, no hay nada que deshacer en Kash.
             if (borrado.IsFailure && borrado.Error.Type != ErrorType.NotFound) return Result.Failure(borrado.Error);
 
-            // Se creó sin mover el saldo (ya estaba en el del banco) pero el borrado lo ha revertido: se compensa.
-            // ponytail: usa la fecha de saldo fijado actual; si se reajustó después, puede quedar una diferencia
-            // que "Usar el del banco" corrige.
-            if (borrado.IsSuccess && mov.Fecha.Date <= registro.SaldoFijadoEn?.Date && registro.CuentaKashId is { } kashId)
-            {
-                var id = CuentaId.CreateFromDatabase(kashId);
-                var cuenta = await _db.Set<Cuenta>().AsTracking().FirstOrDefaultAsync(c => c.Id == id, ct);
-                if (cuenta is not null)
-                {
-                    var importe = Cantidad.CreateFromDatabase(mov.Importe);
-                    if (mov.EsGasto) cuenta.Retirar(importe); else cuenta.Depositar(importe);
-                }
-            }
+            if (borrado.IsSuccess) await CompensarBorradoAsync(mov, registro.CuentaKashId, registro.SaldoFijadoEn, ct);
         }
 
         mov.Estado = BancaMovimientoRecord.EstadoPendiente;
@@ -1686,6 +1678,20 @@ public sealed class BancaService : IBancaService
         return Result.Success();
     }
 
+    /// <summary>
+    /// Tras borrar lo que creó un movimiento del banco: si se creó sin mover el saldo (ya estaba en el del banco), el
+    /// borrado lo ha revertido y hay que compensarlo. No guarda.
+    /// ponytail: usa la fecha de saldo fijado actual; si se reajustó después, puede quedar una diferencia que
+    /// "Usar el del banco" corrige.
+    /// </summary>
+    private async Task CompensarBorradoAsync(BancaMovimientoRecord mov, Guid? cuentaKashId, DateTime? saldoFijadoEn, CancellationToken ct)
+    {
+        if (cuentaKashId is not { } kashId || !(mov.Fecha.Date <= saldoFijadoEn?.Date)) return;
+        var id = CuentaId.CreateFromDatabase(kashId);
+        if (await _db.Set<Cuenta>().AsTracking().FirstOrDefaultAsync(c => c.Id == id, ct) is { } cuenta)
+            Mover(cuenta, mov.EsGasto ? -mov.Importe : mov.Importe);
+    }
+
     public async Task<Result<IReadOnlyList<Guid>>> GetConfirmadosAsync(Guid usuarioId, CancellationToken ct = default)
     {
         var ids = await _db.BancaMovimientos.AsNoTracking()
@@ -1696,7 +1702,8 @@ public sealed class BancaService : IBancaService
     }
 
     /// <summary>
-    /// Gastos e ingresos de cuentas vinculadas que, pasados 5 días, ningún movimiento del banco confirma. Solo se mira
+    /// Gastos e ingresos de cuentas vinculadas que, pasados 5 días, ningún movimiento del banco confirma y el usuario
+    /// no ha dado por verificados. Solo se mira
     /// desde el primer movimiento leído de esa cuenta (antes no hay con qué comparar) y como mucho 60 días atrás.
     /// </summary>
     public async Task<Result<IReadOnlyList<MovimientoBancoResumen>>> GetSinConfirmarAsync(Guid usuarioId, CancellationToken ct = default)
@@ -1716,6 +1723,7 @@ public sealed class BancaService : IBancaService
         var usados = (await _db.BancaMovimientos.AsNoTracking()
                 .Where(m => m.UsuarioId == usuarioId && m.MovimientoKashId != null)
                 .Select(m => m.MovimientoKashId!.Value).ToListAsync(ct))
+            .Concat(await _db.BancaVerificados.AsNoTracking().Where(v => v.UsuarioId == usuarioId).Select(v => v.MovimientoKashId).ToListAsync(ct))
             .ToHashSet();
 
         var usuario = UsuarioId.CreateFromDatabase(usuarioId);
@@ -1741,6 +1749,151 @@ public sealed class BancaService : IBancaService
                 conceptos.GetValueOrDefault(c.Concepto.Value) ?? c.Texto ?? "", c.Importe, c.EsGasto ? "gasto" : "ingreso",
                 nombres.TryGetValue(c.Cuenta, out var n) ? n.Nombre : ""))
             .ToList());
+    }
+
+    // ---------------------------------------------------------------- Resolver el aviso de sin confirmar
+
+    public async Task<Result<IReadOnlyList<CandidatoBanco>>> GetCandidatosAsync(Guid usuarioId, string tipo, Guid movimientoId, CancellationToken ct = default)
+    {
+        if (await ApunteAsync(usuarioId, tipo, movimientoId, ct) is not { } apunte)
+            return Result.Failure<IReadOnlyList<CandidatoBanco>>(BancaErrors.NoEncontrado);
+
+        var candidatos = (await CandidatosDeAsync(usuarioId, apunte, ct))
+            .OrderByDescending(c => c.Movimiento.Importe == apunte.Importe)
+            .ThenBy(c => Math.Abs((c.Movimiento.Fecha.Date - apunte.Fecha).TotalDays))
+            .Take(MaxCandidatos).ToList();
+
+        var conceptos = await ClasificacionConceptosAsync(candidatos.Where(c => c.Duplicado is not null).Select(c => c.Duplicado!.ConceptoId).Distinct().ToList(), ct);
+        var nombres = await NombresCuentasKashAsync(usuarioId, ct);
+        return Result.Success<IReadOnlyList<CandidatoBanco>>(candidatos
+            .Select(c => new CandidatoBanco(c.Movimiento.Id, c.Movimiento.Fecha, c.Movimiento.Descripcion, c.Movimiento.Importe,
+                c.Duplicado is not { } d ? null : new MovimientoBancoResumen(d.Id, d.Fecha,
+                    conceptos.TryGetValue(d.ConceptoId, out var cl) ? cl.Concepto : "", d.Importe, d.EsGasto ? "gasto" : "ingreso",
+                    nombres.TryGetValue(d.CuentaId, out var n) ? n.Nombre : "")))
+            .ToList());
+    }
+
+    public async Task<Result> EnlazarAsync(Guid usuarioId, string tipo, Guid movimientoId, Guid movimientoBancoId, string? conservar, CancellationToken ct = default)
+    {
+        if (await ApunteAsync(usuarioId, tipo, movimientoId, ct) is not { } apunte
+            || !await _db.BancaMovimientos.AnyAsync(m => m.Id == movimientoBancoId && m.UsuarioId == usuarioId, ct))
+            return Result.Failure(BancaErrors.NoEncontrado);
+        if (await _db.BancaMovimientos.AnyAsync(m => m.UsuarioId == usuarioId && m.MovimientoKashId == movimientoId, ct))
+            return Result.Failure(BancaErrors.YaConfirmado);
+        if ((await CandidatosDeAsync(usuarioId, apunte, ct)).FirstOrDefault(c => c.Movimiento.Id == movimientoBancoId) is not { } candidato)
+            return Result.Failure(BancaErrors.NoEsCandidato);
+
+        var mov = candidato.Movimiento;
+        if (candidato.Duplicado is { } existente)
+        {
+            if (conservar is not (ConservarDuplicado.Apuntado or ConservarDuplicado.Existente))
+                return Result.Failure(BancaErrors.DuplicadoSinResolver);
+
+            var (queda, sobra) = conservar == ConservarDuplicado.Apuntado ? (apunte, existente) : (existente, apunte);
+            var borrado = sobra.EsGasto
+                ? await _sender.Send(new DeleteGastoCommand(sobra.Id), ct)
+                : await _sender.Send(new DeleteIngresoCommand(sobra.Id), ct);
+            if (borrado.IsFailure) return Result.Failure(borrado.Error);
+
+            // Solo lo creado al aceptarlo del banco pudo no mover el saldo, y solo si sigue en la cuenta vinculada.
+            if (sobra == existente && mov.Estado == BancaMovimientoRecord.EstadoAceptado && sobra.CuentaId == apunte.CuentaId)
+            {
+                var fijadoEn = await _db.BancaCuentas.Where(c => c.Id == mov.CuentaBancoId).Select(c => c.SaldoFijadoEn).FirstOrDefaultAsync(ct);
+                await CompensarBorradoAsync(mov, sobra.CuentaId, fijadoEn, ct);
+            }
+            foreach (var o in await _db.ProgramadoOcurrencias.AsTracking()
+                         .Where(o => o.UsuarioId == usuarioId && o.MovimientoKashId == sobra.Id).ToListAsync(ct))
+            {
+                o.MovimientoKashId = queda.Id;
+                o.FechaActualizacion = DateTime.UtcNow;
+            }
+        }
+
+        if (candidato.Duplicado is null || conservar == ConservarDuplicado.Apuntado)
+        {
+            mov.Estado = BancaMovimientoRecord.EstadoEmparejado;
+            mov.MovimientoKashId = apunte.Id;
+            // Deja de ser un automático: deshacerlo borraría lo que el usuario apuntó a mano.
+            mov.AceptadoAuto = false;
+            if ((await ClasificacionConceptosAsync([apunte.ConceptoId], ct)).TryGetValue(apunte.ConceptoId, out var cl))
+                (mov.CategoriaNombre, mov.ConceptoNombre) = cl;
+        }
+
+        await _db.SaveChangesAsync(ct);
+        if (candidato.Duplicado is not null) await _cacheService.RemoveAsync($"list_version:Cuenta:{usuarioId}");
+        return Result.Success();
+    }
+
+    public async Task<Result> VerificarAsync(Guid usuarioId, string tipo, Guid movimientoId, CancellationToken ct = default)
+    {
+        if (await ApunteAsync(usuarioId, tipo, movimientoId, ct) is null) return Result.Failure(BancaErrors.NoEncontrado);
+        if (await _db.BancaVerificados.AnyAsync(v => v.MovimientoKashId == movimientoId, ct)) return Result.Success();
+
+        _db.BancaVerificados.Add(new BancaVerificadoRecord { MovimientoKashId = movimientoId, UsuarioId = usuarioId, Fecha = DateTime.UtcNow });
+        await _db.SaveChangesAsync(ct);
+        return Result.Success();
+    }
+
+    public async Task<Result> QuitarVerificacionAsync(Guid usuarioId, Guid movimientoId, CancellationToken ct = default)
+    {
+        await _db.BancaVerificados.Where(v => v.MovimientoKashId == movimientoId && v.UsuarioId == usuarioId).ExecuteDeleteAsync(ct);
+        return Result.Success();
+    }
+
+    /// <summary>Gasto o ingreso de Kash (no en la papelera).</summary>
+    private sealed record Apunte(Guid Id, bool EsGasto, Guid CuentaId, DateTime Fecha, decimal Importe, Guid ConceptoId);
+
+    /// <param name="Duplicado">Otro gasto o ingreso que sigue existiendo y ya está enlazado con el movimiento.</param>
+    private sealed record CandidatoEnlace(BancaMovimientoRecord Movimiento, Apunte? Duplicado);
+
+    private async Task<Apunte?> ApunteAsync(Guid usuarioId, string tipo, Guid id, CancellationToken ct)
+        => tipo?.ToLowerInvariant() is "gasto" or "ingreso"
+            ? (await ApuntesAsync(usuarioId, tipo.Equals("gasto", StringComparison.OrdinalIgnoreCase), [id], ct)).GetValueOrDefault(id)
+            : null;
+
+    private async Task<Dictionary<Guid, Apunte>> ApuntesAsync(Guid usuarioId, bool esGasto, List<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0) return [];
+        var usuario = UsuarioId.CreateFromDatabase(usuarioId);
+        if (esGasto)
+        {
+            var gastoIds = ids.Select(GastoId.CreateFromDatabase).ToList();
+            return (await _db.Set<Gasto>().AsNoTracking().Where(g => g.UsuarioId == usuario && gastoIds.Contains(g.Id))
+                    .Select(g => new { g.Id, g.CuentaId, g.Fecha, g.Importe, g.ConceptoId }).ToListAsync(ct))
+                .ToDictionary(g => g.Id.Value, g => new Apunte(g.Id.Value, true, g.CuentaId.Value, g.Fecha.Valor.Date, g.Importe.Valor, g.ConceptoId.Value));
+        }
+        var ingresoIds = ids.Select(IngresoId.CreateFromDatabase).ToList();
+        return (await _db.Set<Ingreso>().AsNoTracking().Where(i => i.UsuarioId == usuario && ingresoIds.Contains(i.Id))
+                .Select(i => new { i.Id, i.CuentaId, i.Fecha, i.Importe, i.ConceptoId }).ToListAsync(ct))
+            .ToDictionary(i => i.Id.Value, i => new Apunte(i.Id.Value, false, i.CuentaId.Value, i.Fecha.Valor.Date, i.Importe.Valor, i.ConceptoId.Value));
+    }
+
+    /// <summary>
+    /// Movimientos leídos (en cualquier estado) de la misma cuenta y tipo, con fecha e importe parecidos. Es el mismo
+    /// filtro para enseñarlos y para enlazar. Sin los provisionales (pueden desaparecer) ni los que son un traspaso.
+    /// </summary>
+    private async Task<List<CandidatoEnlace>> CandidatosDeAsync(Guid usuarioId, Apunte apunte, CancellationToken ct)
+    {
+        var desde = apunte.Fecha.AddDays(-DiasCandidato);
+        var hasta = apunte.Fecha.AddDays(DiasCandidato + 1);
+        var margen = apunte.Importe * MargenImporteCandidato;
+        var movimientos = (await _db.BancaMovimientos.AsTracking()
+                .Where(m => m.UsuarioId == usuarioId && m.EsGasto == apunte.EsGasto && !m.Provisional && m.Fecha >= desde && m.Fecha < hasta
+                    && _db.BancaCuentas.Any(c => c.Id == m.CuentaBancoId && c.CuentaKashId == apunte.CuentaId))
+                .ToListAsync(ct))
+            .Where(m => Math.Abs(m.Importe - apunte.Importe) <= margen).ToList();
+
+        var enlazados = movimientos.Where(m => m.MovimientoKashId is not null).Select(m => m.MovimientoKashId!.Value).Distinct().ToList();
+        // El enlace no se borra con el gasto o ingreso: solo hay duplicado si sigue existiendo.
+        var duplicados = await ApuntesAsync(usuarioId, apunte.EsGasto, enlazados, ct);
+        var traspasoIds = enlazados.Select(TraspasoId.CreateFromDatabase).ToList();
+        var traspasos = traspasoIds.Count == 0 ? []
+            : (await _db.Set<Traspaso>().AsNoTracking().Where(t => traspasoIds.Contains(t.Id)).Select(t => t.Id).ToListAsync(ct)).Select(t => t.Value).ToHashSet();
+
+        return movimientos
+            .Where(m => m.MovimientoKashId is not { } id || !traspasos.Contains(id))
+            .Select(m => new CandidatoEnlace(m, m.MovimientoKashId is { } id ? duplicados.GetValueOrDefault(id) : null))
+            .ToList();
     }
 
     public async Task<Result<int>> DescartarPendientesAsync(Guid usuarioId, IReadOnlyList<Guid> ids, CancellationToken ct = default)

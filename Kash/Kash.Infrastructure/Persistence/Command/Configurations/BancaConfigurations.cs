@@ -113,6 +113,19 @@ public sealed class BancaMovimientoConfiguration : IEntityTypeConfiguration<Banc
     }
 }
 
+public sealed class BancaVerificadoConfiguration : IEntityTypeConfiguration<BancaVerificadoRecord>
+{
+    public void Configure(EntityTypeBuilder<BancaVerificadoRecord> b)
+    {
+        b.ToTable("banca_verificados");
+        b.HasKey(r => r.MovimientoKashId);
+        b.Property(r => r.MovimientoKashId).HasColumnName("id_movimiento_kash").HasColumnType("binary(16)").ValueGeneratedNever();
+        b.Property(r => r.UsuarioId).HasColumnName("id_usuario").HasColumnType("binary(16)");
+        b.Property(r => r.Fecha).HasColumnName("fecha");
+        b.HasIndex(r => r.UsuarioId).HasDatabaseName("idx_banca_verificados_usuario");
+    }
+}
+
 public sealed class DataProtectionKeyConfiguration : IEntityTypeConfiguration<DataProtectionKeyRecord>
 {
     public void Configure(EntityTypeBuilder<DataProtectionKeyRecord> b)

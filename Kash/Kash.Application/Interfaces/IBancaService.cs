@@ -33,6 +33,13 @@ public interface IBancaService
     Task<Result> RechazarProgramadoAsync(Guid usuarioId, Guid movimientoBancoId, CancellationToken ct = default);
     Task<Result<IReadOnlyList<Guid>>> GetConfirmadosAsync(Guid usuarioId, CancellationToken ct = default);
     Task<Result<IReadOnlyList<MovimientoBancoResumen>>> GetSinConfirmarAsync(Guid usuarioId, CancellationToken ct = default);
+    /// <summary>Movimientos ya leídos del banco que podrían ser ese gasto o ingreso apuntado a mano.</summary>
+    Task<Result<IReadOnlyList<CandidatoBanco>>> GetCandidatosAsync(Guid usuarioId, string tipo, Guid movimientoId, CancellationToken ct = default);
+    /// <param name="conservar">Obligatorio si el del banco ya tiene otro en Kash: ver <see cref="ConservarDuplicado"/>. El otro va a la papelera.</param>
+    Task<Result> EnlazarAsync(Guid usuarioId, string tipo, Guid movimientoId, Guid movimientoBancoId, string? conservar, CancellationToken ct = default);
+    /// <summary>El usuario da por bueno un gasto o ingreso que el banco no confirma: no se vuelve a avisar.</summary>
+    Task<Result> VerificarAsync(Guid usuarioId, string tipo, Guid movimientoId, CancellationToken ct = default);
+    Task<Result> QuitarVerificacionAsync(Guid usuarioId, Guid movimientoId, CancellationToken ct = default);
     Task<Result> AjustarSaldoAsync(Guid usuarioId, Guid cuentaBancoId, CancellationToken ct = default);
     Task<Result<Guid>> ConfirmarTraspasoAsync(Guid usuarioId, Guid gastoId, Guid ingresoId, CancellationToken ct = default);
 

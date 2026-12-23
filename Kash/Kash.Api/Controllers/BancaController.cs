@@ -124,6 +124,25 @@ public class BancaController : AbsController
     public async Task<IActionResult> GetSinConfirmar(CancellationToken ct)
         => RequireCurrentUserId(out var u) ?? Responder(await _banca.GetSinConfirmarAsync(u, ct));
 
+    /// <summary>Movimientos ya leídos del banco parecidos a ese gasto o ingreso, también los aceptados y descartados.</summary>
+    [HttpGet("sin-confirmar/{id:guid}/candidatos")]
+    public async Task<IActionResult> GetCandidatos(Guid id, [FromQuery] string tipo, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.GetCandidatosAsync(u, tipo, id, ct));
+
+    /// <summary>Lo enlaza con ese movimiento del banco. 409 si ya tiene otro en Kash y no se indica cuál conservar.</summary>
+    [HttpPost("sin-confirmar/{id:guid}/enlazar")]
+    public async Task<IActionResult> Enlazar(Guid id, [FromBody] EnlazarBancoRequest request, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.EnlazarAsync(u, request.Tipo, id, request.MovimientoBancoId, request.Conservar, ct));
+
+    /// <summary>Lo da por bueno aunque el banco no lo confirme: deja de salir en el aviso.</summary>
+    [HttpPost("sin-confirmar/{id:guid}/verificar")]
+    public async Task<IActionResult> Verificar(Guid id, [FromBody] VerificarRequest request, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.VerificarAsync(u, request.Tipo, id, ct));
+
+    [HttpDelete("sin-confirmar/{id:guid}/verificar")]
+    public async Task<IActionResult> QuitarVerificacion(Guid id, CancellationToken ct)
+        => RequireCurrentUserId(out var u) ?? Responder(await _banca.QuitarVerificacionAsync(u, id, ct));
+
     /// <summary>
     /// Saca de la bandeja lo que ya estaba registrado en Kash (mismo importe y tipo en la cuenta vinculada, ±3 días)
     /// y devuelve lo emparejado para enseñárselo al usuario. Llamarlo antes de GET pendientes.
@@ -199,6 +218,9 @@ public sealed record ConfirmarPendientesRequest(List<MovimientoBancoConfirmar>? 
 public sealed record DescartarPendientesRequest(List<Guid>? Ids);
 public sealed record ConfirmarTraspasoRequest(Guid GastoId, Guid IngresoId);
 public sealed record AutoAceptarRequest(bool Activo);
+/// <param name="Conservar">"apuntado" o "existente"; solo si el movimiento del banco ya tiene otro en Kash.</param>
+public sealed record EnlazarBancoRequest(string Tipo, Guid MovimientoBancoId, string? Conservar = null);
+public sealed record VerificarRequest(string Tipo);
 public sealed record ConfirmarProgramadoRequest(string Tipo, Guid ProgramadoId, DateTime FechaPrevista);
 /// <param name="OtroLadoIncluido">El saldo de la otra cuenta ya refleja este dinero: no se le suma ni resta.</param>
 public sealed record TraspasoUnLadoRequest(Guid CuentaKashId, bool OtroLadoIncluido = false);
