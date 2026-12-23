@@ -1387,6 +1387,28 @@ namespace Kash.Infrastructure.Persistence.Migrations
                     b.ToTable("banca_movimientos", (string)null);
                 });
 
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaVerificadoRecord", b =>
+                {
+                    b.Property<Guid>("MovimientoKashId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_movimiento_kash");
+
+                    b.Property<DateTime>("Fecha")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.HasKey("MovimientoKashId");
+
+                    b.HasIndex("UsuarioId")
+                        .HasDatabaseName("idx_banca_verificados_usuario");
+
+                    b.ToTable("banca_verificados", (string)null);
+                });
+
             modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.DataProtectionKeyRecord", b =>
                 {
                     b.Property<int>("Id")

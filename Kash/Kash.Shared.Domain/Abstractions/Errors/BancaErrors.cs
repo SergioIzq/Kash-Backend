@@ -54,6 +54,18 @@ public static class BancaErrors
         "Banca.ProgramadoNoEncaja", "No encaja con el programado",
         "Ese programado ya no espera este movimiento (puede que ya se haya cumplido). Revisa la bandeja.", ErrorType.Validation);
 
+    public static readonly Error NoEsCandidato = new(
+        "Banca.NoEsCandidato", "No se puede enlazar",
+        "Ese movimiento del banco no es de la misma cuenta y tipo, o su fecha o importe son demasiado distintos.", ErrorType.Validation);
+
+    public static readonly Error YaConfirmado = new(
+        "Banca.YaConfirmado", "Ya está confirmado",
+        "Este movimiento ya está enlazado con uno del banco.", ErrorType.Conflict);
+
+    public static readonly Error DuplicadoSinResolver = new(
+        "Banca.DuplicadoSinResolver", "Está duplicado",
+        "Ese movimiento del banco ya está enlazado con otro de Kash. Elige cuál de los dos quieres conservar.", ErrorType.Conflict);
+
     public static readonly Error NoEncontrado = new(
         "General.NotFound", "No encontrado", "No existe o no es tuyo.", ErrorType.NotFound);
 }

@@ -36,6 +36,19 @@ public sealed record CuentaBancaria(
 /// <summary>Resumen de un movimiento para listas (emparejados, creados automáticamente, sin confirmar por el banco).</summary>
 public sealed record MovimientoBancoResumen(Guid Id, DateTime Fecha, string Descripcion, decimal Importe, string Tipo, string CuentaNombre);
 
+/// <summary>Movimiento ya leído del banco que podría ser uno apuntado a mano.</summary>
+/// <param name="Duplicado">Otro gasto o ingreso de Kash que ya está enlazado con él.</param>
+public sealed record CandidatoBanco(Guid Id, DateTime Fecha, string Descripcion, decimal Importe, MovimientoBancoResumen? Duplicado);
+
+/// <summary>Cuál se conserva cuando el movimiento del banco ya tiene otro gasto o ingreso en Kash.</summary>
+public static class ConservarDuplicado
+{
+    /// <summary>El que el usuario apuntó a mano (el del aviso).</summary>
+    public const string Apuntado = "apuntado";
+    /// <summary>El que ya estaba enlazado con el banco.</summary>
+    public const string Existente = "existente";
+}
+
 public sealed record SincronizacionEstado(
     string Estado,
     DateTime? IniciadaEn,

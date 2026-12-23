@@ -119,6 +119,14 @@ public sealed class BancaMovimientoRecord
     public const string EstadoDescartado = "descartado";
 }
 
+/// <summary>Gasto o ingreso que el usuario da por bueno aunque el banco no lo confirme: no se vuelve a avisar de él.</summary>
+public sealed class BancaVerificadoRecord
+{
+    public Guid MovimientoKashId { get; set; }
+    public Guid UsuarioId { get; set; }
+    public DateTime Fecha { get; set; }
+}
+
 /// <summary>Claves de ASP.NET Core Data Protection en la BD, para que sobrevivan a los despliegues de Docker.</summary>
 public sealed class DataProtectionKeyRecord
 {

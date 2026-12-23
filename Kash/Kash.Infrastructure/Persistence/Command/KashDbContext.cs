@@ -27,6 +27,7 @@ public class KashDbContext : KernelDbContext
     public DbSet<BancaConexionRecord> BancaConexiones => Set<BancaConexionRecord>();
     public DbSet<BancaCuentaRecord> BancaCuentas => Set<BancaCuentaRecord>();
     public DbSet<BancaMovimientoRecord> BancaMovimientos => Set<BancaMovimientoRecord>();
+    public DbSet<BancaVerificadoRecord> BancaVerificados => Set<BancaVerificadoRecord>();
     public DbSet<ProgramadoOcurrenciaRecord> ProgramadoOcurrencias => Set<ProgramadoOcurrenciaRecord>();
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
 
