@@ -1,8 +1,8 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
-using Kash.Domain;
-using Kash.Shared.Application.Interfaces;
+using Kash.Application.Interfaces;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
 namespace Kash.Api.Authentication;
@@ -14,25 +14,26 @@ public sealed class ApiTokenAuthenticationSchemeOptions : AuthenticationSchemeOp
 /// <summary>
 /// Autentica peticiones con el token de API personal del usuario (ver token-personal-api).
 /// Emite los mismos claims (sub, email, NameIdentifier) que <c>KernelJwtTokenGenerator</c> para
-/// que <c>AbsController.GetCurrentUserId()/RequireCurrentUserId()</c> funcionen sin cambios.
+/// que <c>AbsController.GetCurrentUserId()/RequireCurrentUserId()</c> funcionen sin cambios, más el permiso
+/// del token, que aplica <see cref="PermisoApiTokenRequirement"/>.
 /// </summary>
 public sealed class ApiTokenAuthenticationHandler : AuthenticationHandler<ApiTokenAuthenticationSchemeOptions>
 {
+    public const string Esquema = "ApiToken";
+    public const string ClaimPermiso = "api_token_permiso";
+
     private const string BearerPrefix = "Bearer ";
 
-    private readonly IUsuarioReadRepository _usuarioReadRepository;
-    private readonly IApiTokenHasher _apiTokenHasher;
+    private readonly IApiTokenService _tokens;
 
     public ApiTokenAuthenticationHandler(
         IOptionsMonitor<ApiTokenAuthenticationSchemeOptions> options,
         ILoggerFactory logger,
         UrlEncoder encoder,
-        IUsuarioReadRepository usuarioReadRepository,
-        IApiTokenHasher apiTokenHasher)
+        IApiTokenService tokens)
         : base(options, logger, encoder)
     {
-        _usuarioReadRepository = usuarioReadRepository;
-        _apiTokenHasher = apiTokenHasher;
+        _tokens = tokens;
     }
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -51,19 +52,19 @@ public sealed class ApiTokenAuthenticationHandler : AuthenticationHandler<ApiTok
             return AuthenticateResult.NoResult();
         }
 
-        var hash = _apiTokenHasher.Hash(token);
-        var usuario = await _usuarioReadRepository.GetByApiTokenHashAsync(hash, Context.RequestAborted);
+        var identidad = await _tokens.IdentificarAsync(token, Context.RequestAborted);
 
-        if (usuario is null)
+        if (identidad is null)
         {
             return AuthenticateResult.Fail("Token de API inválido.");
         }
 
         var claims = new[]
         {
-            new Claim("sub", usuario.Id.Value.ToString()),
-            new Claim(ClaimTypes.NameIdentifier, usuario.Id.Value.ToString()),
-            new Claim("email", usuario.Correo.Value)
+            new Claim("sub", identidad.UsuarioId.ToString()),
+            new Claim(ClaimTypes.NameIdentifier, identidad.UsuarioId.ToString()),
+            new Claim("email", identidad.Correo),
+            new Claim(ClaimPermiso, identidad.Permiso)
         };
 
         var identity = new ClaimsIdentity(claims, Scheme.Name);
@@ -71,5 +72,16 @@ public sealed class ApiTokenAuthenticationHandler : AuthenticationHandler<ApiTok
         var ticket = new AuthenticationTicket(principal, Scheme.Name);
 
         return AuthenticateResult.Success(ticket);
+    }
+
+    protected override Task HandleForbiddenAsync(AuthenticationProperties properties)
+    {
+        Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Response.WriteAsJsonAsync(new ProblemDetails
+        {
+            Status = StatusCodes.Status403Forbidden,
+            Title = "Permiso insuficiente",
+            Detail = "El token de API no tiene permiso para esta operación."
+        }, options: null, contentType: "application/problem+json");
     }
 }
