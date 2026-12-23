@@ -16,19 +16,12 @@ using Kash.Infrastructure.Persistence.Command;
 using Kash.Infrastructure.TypesHandlers;
 using Kash.Shared.Application;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using SergioIzq.AspNetCore.Kernel.DependencyInjection;
 using SergioIzq.AspNetCore.Kernel.Middleware;
 using SergioIzq.Logging.HtmlFile;
 using Dapper;
 using Serilog;
 using System.Text.Json.Serialization;
-
-// Nombre del esquema del token de API personal (ver token-personal-api) y del policy scheme que
-// enruta entre él y el JWT de sesión del Kernel según la forma del Bearer recibido.
-const string ApiTokenSchemeName = "ApiToken";
-const string SmartBearerSchemeName = "SmartBearer";
 
 // LOGGER DE ARRANQUE (consola; el definitivo HTML lo configura UseKernelSerilog)
 Log.Logger = new LoggerConfiguration()
@@ -76,37 +69,8 @@ try
     builder.Services.AddDistributedMemoryCache(); // Simplificado para que no falle si no hay Redis
     builder.Services.AddKernelJwtAuthentication(builder.Configuration);
 
-    // Token de API personal (token-personal-api): esquema adicional + policy scheme que enruta
-    // entre el JWT de sesión del Kernel y el token de API según la forma del Bearer recibido
-    // (un JWT siempre tiene 3 segmentos separados por '.'; el token de API, base64url, no).
-    // No se toca AddKernelJwtAuthentication (paquete externo); en su lugar se sustituye el
-    // esquema por defecto que ese método configuró, para que [Authorize] siga funcionando igual
-    // en todos los controladores sin anotar cada uno con dos esquemas.
-    builder.Services.AddAuthentication()
-        .AddScheme<ApiTokenAuthenticationSchemeOptions, ApiTokenAuthenticationHandler>(ApiTokenSchemeName, _ => { })
-        .AddPolicyScheme(SmartBearerSchemeName, "JWT de sesión o token de API personal", options =>
-        {
-            options.ForwardDefaultSelector = context =>
-            {
-                var authHeader = context.Request.Headers.Authorization.ToString();
-
-                if (!authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                {
-                    return JwtBearerDefaults.AuthenticationScheme;
-                }
-
-                var token = authHeader["Bearer ".Length..].Trim();
-                var isJwtShaped = token.Count(c => c == '.') == 2;
-
-                return isJwtShaped ? JwtBearerDefaults.AuthenticationScheme : ApiTokenSchemeName;
-            };
-        });
-
-    builder.Services.Configure<AuthenticationOptions>(options =>
-    {
-        options.DefaultAuthenticateScheme = SmartBearerSchemeName;
-        options.DefaultChallengeScheme = SmartBearerSchemeName;
-    });
+    // Tokens de API personales y sus permisos. Después del JWT: sustituye su esquema por defecto.
+    builder.Services.AddApiTokenAuthentication();
 
     builder.Services.AddKernelHealthChecks(connectionString); // /health comprueba MySQL de verdad
     // Lectura de tickets (Azure F0, cuota mensual limitada): unas 10 por minuto y usuario.

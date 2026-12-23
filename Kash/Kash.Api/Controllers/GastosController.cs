@@ -1,10 +1,12 @@
-﻿using Kash.Application.Features.Papelera;
+﻿using Kash.Api.Authentication;
+using Kash.Application.Features.Papelera;
 using Kash.Application.Features.Gastos.Commands;
 using Kash.Application.Features.Gastos.Queries;
 using Kash.Application.Features.Gastos.Queries.GetExcel;
 using Kash.Application.Features.Gastos.Queries.GetPeriodo;
 using Kash.Application.Features.Gastos.Queries.Habituales;
 using Kash.Application.Features.Gastos.Queries.Sugerencia;
+using Kash.Application.Interfaces;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -18,9 +20,9 @@ namespace Kash.Api.Controllers;
 [Route("api/gastos")]
 public class GastosController : AbsController
 {
-    public GastosController(ISender sender) : base(sender)
-    {
-    }
+    private readonly IApiTokenService _tokens;
+
+    public GastosController(ISender sender, IApiTokenService tokens) : base(sender) => _tokens = tokens;
 
     /// <summary>
     /// Obtiene una lista paginada de gastos con soporte para búsqueda y ordenamiento.
@@ -137,11 +139,27 @@ public class GastosController : AbsController
     }
 
     [HttpPost]
+    [PermiteTokenDeGastos]
     public async Task<IActionResult> Create([FromBody] CreateGastoRequest request)
     {
         if (RequireCurrentUserId(out var userId) is { } unauthorized)
         {
             return unauthorized;
+        }
+
+        // Este endpoint da de alta por su nombre lo que no existe; un token de gastos solo puede usar lo que ya hay.
+        if (User.EsTokenLimitado())
+        {
+            if (request.PideAltaDeCatalogo())
+                return Problem(statusCode: StatusCodes.Status403Forbidden, title: "Permiso insuficiente",
+                    detail: "Este token de API no puede crear elementos por su nombre: envía sus identificadores.");
+
+            var catalogo = new CatalogoGasto(request.CategoriaId, request.ConceptoId, request.CuentaId, request.FormaPagoId, request.ProveedorId, request.PersonaId);
+            if (!await _tokens.CatalogoEsDelUsuarioAsync(userId, catalogo, HttpContext.RequestAborted))
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Datos no válidos",
+                    detail: "Algún elemento del gasto no existe.");
+
+            request = request.SinNombres();
         }
 
         var command = new CreateGastoCommand
@@ -243,7 +261,20 @@ public record CreateGastoRequest(
     string? PersonaNombre = null,
     string? FormaPagoNombre = null,
     string? CuentaNombre = null
-);
+)
+{
+    /// <summary>Algún elemento llega con nombre y sin identificador, así que habría que darlo de alta.</summary>
+    public bool PideAltaDeCatalogo() =>
+        Falta(CategoriaId, CategoriaNombre) || Falta(ConceptoId, ConceptoNombre) || Falta(CuentaId, CuentaNombre)
+        || Falta(FormaPagoId, FormaPagoNombre) || Falta(ProveedorId, ProveedorNombre) || Falta(PersonaId, PersonaNombre);
+
+    public CreateGastoRequest SinNombres() => this with
+    {
+        CategoriaNombre = null, ConceptoNombre = null, CuentaNombre = null, FormaPagoNombre = null, ProveedorNombre = null, PersonaNombre = null
+    };
+
+    private static bool Falta(Guid? id, string? nombre) => (id is null || id == Guid.Empty) && !string.IsNullOrWhiteSpace(nombre);
+}
 
 public record UpdateGastoRequest(
     decimal Importe,

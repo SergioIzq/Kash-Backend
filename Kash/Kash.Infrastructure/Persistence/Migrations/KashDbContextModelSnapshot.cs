@@ -969,14 +969,6 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(100)")
                         .HasColumnName("apellidos");
 
-                    b.Property<DateTime?>("ApiTokenCreatedAt")
-                        .HasColumnType("datetime(6)")
-                        .HasColumnName("api_token_created_at");
-
-                    b.Property<string>("ApiTokenHash")
-                        .HasColumnType("varchar(64)")
-                        .HasColumnName("api_token_hash");
-
                     b.Property<string>("Avatar")
                         .HasColumnType("varchar(500)")
                         .HasColumnName("avatar");
@@ -1016,10 +1008,6 @@ namespace Kash.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ApiTokenHash")
-                        .IsUnique()
-                        .HasDatabaseName("idx_usuario_api_token_hash");
-
                     b.HasIndex("Correo")
                         .IsUnique()
                         .HasDatabaseName("idx_usuario_correo");
@@ -1028,6 +1016,52 @@ namespace Kash.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("usuarios", (string)null);
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.ApiTokenRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("fecha_creacion");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("hash");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)")
+                        .HasColumnName("nombre");
+
+                    b.Property<string>("Permiso")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("permiso");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id_usuario");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Hash")
+                        .IsUnique()
+                        .HasDatabaseName("idx_usuario_api_tokens_hash");
+
+                    b.HasIndex("Id")
+                        .IsUnique();
+
+                    b.HasIndex("UsuarioId");
+
+                    b.ToTable("usuario_api_tokens", (string)null);
                 });
 
             modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaAutorizacionRecord", b =>
@@ -1889,6 +1923,15 @@ namespace Kash.Infrastructure.Persistence.Migrations
                     b.Navigation("CuentaOrigen");
 
                     b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.ApiTokenRecord", b =>
+                {
+                    b.HasOne("Kash.Domain.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Kash.Infrastructure.Persistence.Command.Entities.BancaCuentaRecord", b =>
