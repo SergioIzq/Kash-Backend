@@ -112,7 +112,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             # CORRECCIÓN ERROR TAG: Usar sha estándar (sin prefijo roto)
             type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             
       - name: Build and push Docker image
         id: docker_build
