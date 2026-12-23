@@ -64,6 +64,9 @@ namespace Kash.Infrastructure
              cfg.RegisterServicesFromAssembly(Assembly.GetExecutingAssembly())
                     );
 
+            // Nadie lee, cambia ni referencia datos de otro usuario: se comprueba antes de cada handler.
+            services.AddScoped(typeof(MediatR.IPipelineBehavior<,>), typeof(Persistence.PropiedadBehavior<,>));
+
             // 2️⃣ DAPPER: Factory Pattern (Quirúrgico)
             // Eliminamos services.AddScoped<IDbConnection> para evitar conexiones vivas innecesarias.
             services.AddScoped<IDbConnectionFactory, SqlDbConnectionFactory>();
