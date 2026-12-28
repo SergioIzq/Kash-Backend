@@ -1,6 +1,7 @@
 ﻿using Kash.Domain;
 using Kash.Domain.Errors;
 using Kash.Infrastructure.Persistence.Command;
+using Kash.Infrastructure.Persistence.Command.Entities;
 using SergioIzq.Infrastructure.Kernel.Persistence;
 using SergioIzq.Domain.Kernel.Abstractions.Results;
 using Kash.Shared.Domain.ValueObjects.Ids;
@@ -88,6 +89,26 @@ namespace Kash.Infrastructure.Persistence.Data.Cuentas
 
             // 2. Marcar como modificado
             base.Update(entity);
+
+            return Result.Success();
+        }
+
+        public async Task<Result> ComprobarSinUsoAsync(CuentaId id, CancellationToken cancellationToken = default)
+        {
+            // El filtro global de los movimientos ya deja fuera los de la papelera.
+            if (await _context.Set<Gasto>().AnyAsync(g => g.CuentaId == id, cancellationToken)
+                || await _context.Set<Ingreso>().AnyAsync(i => i.CuentaId == id, cancellationToken)
+                || await _context.Set<Traspaso>().AnyAsync(t => t.CuentaOrigenId == id || t.CuentaDestinoId == id, cancellationToken))
+                return Result.Failure(CuentaErrors.ConMovimientos);
+
+            if (await _context.Set<GastoProgramado>().AnyAsync(g => g.CuentaId == id, cancellationToken)
+                || await _context.Set<IngresoProgramado>().AnyAsync(i => i.CuentaId == id, cancellationToken)
+                || await _context.Set<TraspasoProgramado>().AnyAsync(t => t.CuentaOrigenId == id || t.CuentaDestinoId == id, cancellationToken))
+                return Result.Failure(CuentaErrors.ConProgramados);
+
+            var cuentaId = id.Value;
+            if (await _context.Set<BancaCuentaRecord>().AnyAsync(b => b.CuentaKashId == cuentaId, cancellationToken))
+                return Result.Failure(CuentaErrors.VinculadaAlBanco);
 
             return Result.Success();
         }
